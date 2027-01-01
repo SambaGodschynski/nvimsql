@@ -108,6 +108,18 @@ COMMIT;
 ```
 ````
 
+## Alternatives
+
+nvimsql keeps queries, results and notes in one plain Markdown file. It has no schema browser, completion or editable results.
+
+| Plugin | Difference |
+|---|---|
+| [vim-dadbod](https://github.com/tpope/vim-dadbod), [vim-dadbod-ui](https://github.com/kristijanhusak/vim-dadbod-ui) | many databases, database browser, completion; results in a separate window |
+| [nvim-dbee](https://github.com/kndndrj/nvim-dbee) | database client with its own UI; paged results in a separate buffer |
+| [dadbod-grip.nvim](https://github.com/joryeugene/dadbod-grip.nvim) | also runs SQL blocks in Markdown files; results in an editable grid |
+| [querybook](https://github.com/jd4n14/querybook) | results below each statement in `.sql` files, as virtual lines that are not part of the file |
+| [mdeval.nvim](https://github.com/jubnzv/mdeval.nvim), [markexec-nvim](https://github.com/asd-noor/markexec-nvim) | write output below code blocks in any language; no database connections or result tables |
+
 ## Tests
 
 ```sh
