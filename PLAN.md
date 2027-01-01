@@ -1,30 +1,30 @@
 # nvimsql – Plan
 
-Neovim-Plugin, das SQL aus Markdown-Dokumenten ausführt. Die Befehle stehen in ` ```sql `-Blöcken, das Ergebnis erscheint als Markdown-Tabelle unter dem jeweiligen Block. Das Dokument bleibt dabei immer gültiges Markdown.
+Neovim plugin that runs SQL from Markdown documents. Statements live in ` ```sql ` blocks, and the result appears as a Markdown table below the block. The document always remains valid Markdown.
 
-Status: Planung, noch kein Code.
+Status: step 1 (Python core with SQLite) is done, step 2 is next.
 
-## 1. Anforderungen
+## 1. Requirements
 
-| # | Anforderung | Umsetzung |
+| # | Requirement | Implementation |
 |---|---|---|
-| 1 | SQL in ` ```sql `-Blöcken tippen und ausführen | `:SqlRun`, Lua-API, `<Plug>`-Mappings |
-| 2 | Tastenbelegung über die Config | `keymaps` in `setup()`; standardmäßig ist nichts belegt |
-| 3 | Alle Befehle im Dokument ausführen | `:SqlRun` / `<Plug>(nvimsql-run-all)` |
-| 4 | Nur die visuelle Auswahl ausführen | `<Plug>(nvimsql-run-selection)` |
-| 5 | Ergebnis als MD-Tabelle unter dem Befehl | Tabelle direkt unter dem SQL-Block, siehe Abschnitt 4 |
-| 6 | Verbindung über Python-Module | Python-Prozess mit Treibern, siehe Abschnitte 3 und 6 |
-| 7 | Zuerst SQLite und Postgres, erweiterbar | ein Modul pro Datenbank mit gemeinsamer Schnittstelle |
+| 1 | Type and run SQL in ` ```sql ` blocks | `:SqlRun`, Lua API, `<Plug>` mappings |
+| 2 | Key bindings set in the config | `keymaps` in `setup()`; nothing is bound by default |
+| 3 | Run all statements in the document | `:SqlRun` / `<Plug>(nvimsql-run-all)` |
+| 4 | Run only the visual selection | `<Plug>(nvimsql-run-selection)` |
+| 5 | Result as an MD table below the statement | table directly below the SQL block, see section 4 |
+| 6 | Connect through Python modules | Python process with drivers, see sections 3 and 6 |
+| 7 | SQLite and Postgres first, extensible | one module per database with a shared interface |
 
-Nicht in Version 1: reine `.sql`-Dateien, Autovervollständigung, Schema-Browser, editierbare Ergebnisse, Export.
+Not in version 1: plain `.sql` files, autocompletion, schema browser, editable results, export.
 
-## 2. Bedienung
+## 2. Usage
 
 ````markdown
 <!-- nvimsql: dev -->
-# Benutzer prüfen
+# Check users
 
-Alle vorhandenen Benutzer:
+All existing users:
 
 ```sql
 SELECT id, name FROM users;
@@ -35,7 +35,7 @@ SELECT id, name FROM users;
 | 1  | Alice |
 | 2  | NULL  |
 
-Der fehlende Name wird ergänzt:
+Fill in the missing name:
 
 ```sql
 UPDATE users SET name = 'Bob' WHERE id = 2;
@@ -46,22 +46,22 @@ UPDATE users SET name = 'Bob' WHERE id = 2;
 | 1             |
 ````
 
-| Befehl | Wirkung |
+| Command | Effect |
 |---|---|
-| `:SqlRun` | alle ` ```sql `-Blöcke im Buffer ausführen |
-| `:'<,'>SqlRun` | SQL in den ausgewählten Zeilen ausführen |
-| `:SqlConnection [name]` | Verbindung für den Buffer anzeigen oder wählen |
-| `:SqlCancel` | laufende Ausführung abbrechen |
-| `:SqlInstall` | Python-Umgebung einrichten oder erneuern |
-| `:SqlClear` | alle Tabellen direkt unter ` ```sql `-Blöcken entfernen |
+| `:SqlRun` | run all ` ```sql ` blocks in the buffer |
+| `:'<,'>SqlRun` | run the SQL in the selected lines |
+| `:SqlConnection [name]` | show or choose the connection for the buffer |
+| `:SqlCancel` | cancel the current run |
+| `:SqlInstall` | set up or rebuild the Python environment |
+| `:SqlClear` | remove all tables directly below ` ```sql ` blocks |
 
-Ex-Befehle kennen nur ganze Zeilen. Das visuelle Mapping liest deshalb die Auswahl direkt und funktioniert auch zeichenweise.
+Ex commands only work on whole lines. The visual mapping therefore reads the selection directly and also works characterwise.
 
-### Konfiguration
+### Configuration
 
 ```lua
 require("nvimsql").setup({
-  -- python = "/pfad/zu/python", -- optional, siehe Abschnitt 7
+  -- python = "/path/to/python", -- optional, see section 7
   default_connection = "dev",
   connections = {
     dev  = { driver = "sqlite", path = "~/data/dev.db" },
@@ -79,153 +79,157 @@ require("nvimsql").setup({
 })
 ```
 
-Die Verbindung wird in dieser Reihenfolge bestimmt:
+The connection is chosen in this order:
 
-1. `:SqlConnection` für den Buffer
-2. Kommentar `<!-- nvimsql: <name> -->` in den ersten fünf Zeilen
+1. `:SqlConnection` for the buffer
+2. a `<!-- nvimsql: <name> -->` comment in the first five lines
 3. `default_connection`
 
-Passwörter kommen aus einer Umgebungsvariable oder aus `~/.pgpass`. Der Kommentar im Dokument darf nur den Namen einer konfigurierten Verbindung enthalten, keine Zugangsdaten.
+Passwords come from an environment variable or from `~/.pgpass`. The comment in the document may only contain the name of a configured connection, never credentials.
 
-## 3. Architektur
+## 3. Architecture
 
 ```text
-Neovim (Lua)                            Python-Prozess
-Befehle, Mappings, Auswahl   JSON je    SQL-Blöcke finden, zerlegen
-Ergebnisse einfügen        <- Zeile ->  Treiber: sqlite, postgres
-Extmarks                     stdio      Tabelle formatieren
+Neovim (Lua)                               Python process
+commands, mappings, selection   one JSON   find SQL blocks, split them
+insert results                 <- per ->   drivers: sqlite, postgres
+extmarks                       line/stdio  format tables
 ```
 
-- **Eigener Python-Prozess statt `pynvim`-Remote-Plugin.** Das braucht weder `:UpdateRemotePlugins` noch `pynvim`, und Python lässt sich ohne Neovim testen.
-- **Asynchron.** Neovim bleibt während langer Abfragen bedienbar.
-- **Der Prozess bleibt am Leben**, mit einer eigenen Verbindung pro Buffer. Temporäre Tabellen und offene Transaktionen überstehen so mehrere Ausführungen, und Buffer beeinflussen sich nicht gegenseitig.
-- **Markdown lesen, SQL zerlegen und Tabellen formatieren liegen in Python**, die Lua-Seite bleibt klein.
+- **A separate Python process instead of a `pynvim` remote plugin.** This needs neither `:UpdateRemotePlugins` nor `pynvim`, and the Python side can be tested without Neovim.
+- **Asynchronous.** Neovim stays usable during long queries.
+- **The process stays alive**, with a separate connection per buffer. Temporary tables and open transactions survive across runs, and buffers do not affect each other.
+- **Reading Markdown, splitting SQL and formatting tables all happen in Python**, which keeps the Lua side small.
 
-### Protokoll
+### Protocol
 
 ```json
 {"id": 1, "method": "run", "params": {"session": 3, "connection": {"driver": "sqlite", "path": "..."}, "text": "...", "selection": null}}
 {"id": 1, "event": "plan", "blocks": [{"block": 0, "end_line": 8, "statements": 1}]}
-{"id": 1, "event": "result", "block": 0, "statement": 0, "ok": true, "lines": ["| id | name |", "..."]}
-{"id": 1, "event": "done"}
+{"id": 1, "event": "result", "block": 0, "statement": 0, "ok": true, "lines": ["| id | name |", "..."], "rows": 2, "affected": null, "truncated": false, "duration_ms": 3}
+{"id": 1, "event": "done", "failed": false, "cancelled": false}
 ```
 
-Weitere Methoden: `cancel`, `close_session`. `end_line` ist die Zeile mit dem schließenden Zaun. Nach `plan` setzt Lua dort pro Block ein Extmark. So landen Ergebnisse auch dann an der richtigen Stelle, wenn währenddessen weiter getippt wird.
+Other methods: `cancel`, `close_session`. Every request ends with exactly one `done` or `error` event; `error` means the request itself failed, e.g. no connection. Lines and columns are 0-based, and columns count bytes. A selection is `{"start": [line, column], "end": [line, column]}` with an exclusive end. `end_line` is the line with the closing fence. After `plan`, Lua sets an extmark there for each block, so results land in the right place even if the user keeps typing.
 
-Abfragen laufen in einem Worker-Thread, damit der Hauptthread `cancel` empfangen kann. Nur das Protokoll schreibt nach stdout, Logs gehen nach stderr.
+Queries run in one worker thread per session so that the main thread can receive `cancel`. Only the protocol writes to stdout; logs go to stderr.
 
-### Dateien
+### Files
 
 ```text
-plugin/nvimsql.lua            Befehle und <Plug>-Mappings
-lua/nvimsql/init.lua          setup() und öffentliche API
-lua/nvimsql/config.lua        Standardwerte, Prüfung
-lua/nvimsql/client.lua        Prozess und Protokoll
-lua/nvimsql/buffer.lua        Auswahl, Extmarks, Ergebnistabellen
+plugin/nvimsql.lua            commands and <Plug> mappings
+lua/nvimsql/init.lua          setup() and public API
+lua/nvimsql/config.lua        defaults, validation
+lua/nvimsql/client.lua        process and protocol
+lua/nvimsql/buffer.lua        selection, extmarks, result tables
 lua/nvimsql/health.lua        :checkhealth nvimsql
-lua/nvimsql/install.lua       venv einrichten (:SqlInstall)
-build.lua                     ruft install.lua auf, von lazy.nvim gestartet
-requirements.txt              Python-Pakete für die venv
-python/nvimsql/__main__.py    Einstiegspunkt
-python/nvimsql/server.py      Protokoll, Sitzungen, Worker
-python/nvimsql/markdown.py    ```sql-Blöcke finden
-python/nvimsql/splitter.py    SQL in Befehle zerlegen
-python/nvimsql/formatter.py   Markdown-Tabellen
+lua/nvimsql/install.lua       set up the venv (:SqlInstall)
+build.lua                     calls install.lua, started by lazy.nvim
+pyproject.toml                pytest settings
+requirements.txt              Python packages for the venv
+python/nvimsql/__main__.py    entry point
+python/nvimsql/server.py      protocol, sessions, worker
+python/nvimsql/markdown.py    find ```sql blocks
+python/nvimsql/splitter.py    split SQL into statements
+python/nvimsql/formatter.py   Markdown tables
 python/nvimsql/drivers/       base.py, sqlite.py, postgres.py
 tests/python/, tests/lua/
 doc/nvimsql.txt, README.md
 ```
 
-## 4. SQL-Blöcke und Ergebnisse
+## 4. SQL blocks and results
 
-**SQL-Blöcke**
+**SQL blocks**
 
-- Ausgeführt wird nur, was in einem ` ```sql `-Block steht. Text und Codeblöcke in anderen Sprachen bleiben unberührt.
-- Ein Block darf mehrere Befehle enthalten. Ihre Ergebnisse stehen in gleicher Reihenfolge unter dem Block, denn innerhalb des Blocks würde eine Tabelle nicht dargestellt.
-- Wer jede Tabelle direkt unter ihrem Befehl haben möchte, schreibt einen Befehl pro Block.
-- Ein Befehl kann nicht über mehrere Blöcke gehen. Fehlt der schließende Zaun, gibt es eine Fehlermeldung, und nichts wird ausgeführt.
+- Only the contents of ` ```sql ` blocks are run. Text and code blocks in other languages are left alone.
+- Blocks may be indented by any amount, e.g. in nested lists. The result table gets the same indentation as the opening fence.
+- A block may contain several statements. Their results appear below the block in the same order, because a table inside the block would not be rendered.
+- To get each table directly below its statement, write one statement per block.
+- A statement cannot span several blocks. If a closing fence is missing, an error is shown and nothing is run.
 
-**Ergebnistabellen**
+**Result tables**
 
-- **Regel:** Eine Tabelle direkt unter einem SQL-Block gehört zu diesem Block. Dazwischen dürfen nur Leerzeilen stehen. Marker gibt es nicht.
-- Eine erneute Ausführung **ersetzt** diese Tabelle. Folgen mehrere Tabellen aufeinander, nur durch Leerzeilen getrennt, gehören alle zum Block und werden gemeinsam ersetzt.
-- Das gilt auch für selbst geschriebene Tabellen an dieser Stelle. Sobald Text oder eine Überschrift dazwischensteht, bleibt eine Tabelle unberührt.
-- Damit die Regel reicht, ist **jedes** Ergebnis eine Tabelle:
-  - Abfrage ohne Treffer: nur die Kopfzeile
-  - `INSERT` / `UPDATE` / `DELETE`: Spalte `rows affected`
-  - Befehle ohne Ergebnis, z. B. `CREATE TABLE`: Spalte `status` mit `OK`
-  - Fehler: Spalte `error` mit der Meldung
-- Zeilenzahl und Dauer erscheinen als Neovim-Meldung, nicht im Dokument.
-- Vor und nach jeder Tabelle steht eine Leerzeile, sonst würde nachfolgender Text als Tabellenzeile gelesen.
-- In Zellen werden `|`, `\`, `` ` ``, `*` und `<` maskiert, Zeilenumbrüche werden zu `<br>`. Daten können so die Tabelle nicht zerstören.
-- `NULL` erscheint als `NULL`, Binärdaten als `12 bytes`.
-- Bei mehr als `max_rows` Zeilen ist die letzte Tabellenzeile mit `…` gefüllt, dazu kommt eine Meldung.
-- Alle Ergebnisse eines Laufs sollen sich möglichst mit einem einzigen Undo zurücknehmen lassen. Wurde dazwischen getippt, sind es mehrere Schritte.
+- **Rule:** A table directly below an SQL block belongs to that block. Only blank lines may come between them. There are no markers.
+- Running the block again **replaces** this table. If several tables follow each other, separated only by blank lines, they all belong to the block and are replaced together.
+- This also applies to hand-written tables in that position. Once there is text or a heading in between, a table is left alone.
+- For this rule to be enough, **every** result is a table:
+  - query with no matches: header row only
+  - `INSERT` / `UPDATE` / `DELETE`: a `rows affected` column
+  - statements without a result, e.g. `CREATE TABLE`: a `status` column with `OK`
+  - errors: an `error` column with the message
+- Row count and duration appear as a Neovim message, not in the document.
+- There is a blank line before and after each table; otherwise the text that follows would be read as a table row.
+- In cells, `|`, `\`, `` ` ``, `*` and `<` are escaped, and line breaks become `<br>`. This way, data cannot break the table.
+- `NULL` is shown as `NULL`, binary data as `12 bytes`.
+- If there are more than `max_rows` rows, the last table row is filled with `…` and a message is shown.
+- Ideally, a single undo reverts all results of a run. If the user typed in the meantime, it takes several steps.
 
-## 5. Ausführung
+## 5. Execution
 
-**Zerlegen.** Jeder Block wird für sich in Befehle zerlegt. Ein Trennen an jedem `;` reicht nicht. Der Splitter berücksichtigt:
+**Splitting.** Each block is split into statements on its own. Splitting at every `;` is not enough. The splitter handles:
 
-- Strings, quotierte Bezeichner und Kommentare
-- Postgres: Dollar-Quoting (`$$ ... $$`), `E'...'`, verschachtelte Kommentare
-- SQLite: `CREATE TRIGGER ... BEGIN ... END`, geprüft mit `sqlite3.complete_statement`
-- einen letzten Befehl ohne `;`
+- strings, quoted identifiers and comments
+- Postgres: dollar quoting (`$$ ... $$`), `E'...'`, nested comments
+- SQLite: `CREATE TRIGGER ... BEGIN ... END`, checked with `sqlite3.complete_statement`
+- a final statement without `;`
 
-**Auswahl.** Ausgeführt wird genau der markierte Text, soweit er in ` ```sql `-Blöcken liegt. Die Auswahl darf über mehrere Blöcke gehen, Text und Zäune dazwischen werden übersprungen. Das Ergebnis ersetzt alle Ergebnistabellen des jeweiligen Blocks, auch wenn nur ein Teil des Blocks lief.
+**Selection.** Exactly the selected text is run, as far as it lies inside ` ```sql ` blocks. The selection may span several blocks; text and fences in between are skipped. The result replaces all result tables of the block, even if only part of the block was run.
 
-**Transaktionen.** Autocommit ist Standard, `BEGIN` / `COMMIT` im Dokument funktionieren.
+**Transactions.** Autocommit is the default; `BEGIN` / `COMMIT` in the document work.
 
-**Fehler.** Standardmäßig stoppt der Lauf beim ersten Fehler, auch für alle folgenden Blöcke. Bereits ausgeführte Befehle bleiben wirksam.
+**Errors.** By default, the run stops at the first error, including all blocks that follow. Statements that have already run stay in effect.
 
-**Parallele Läufe.** Pro Buffer läuft nur eine Ausführung, ein zweiter Start wird mit Hinweis abgelehnt.
+**Concurrent runs.** Only one run per buffer at a time; a second start is rejected with a message.
 
-## 6. Treiber
+## 6. Drivers
 
 ```python
 class Driver(ABC):
     name: str
-    dialect: str                       # Regeln für den Splitter
+    dialect: str                       # rules for the splitter
 
     def connect(self, options: dict) -> None: ...
     def execute(self, sql: str, max_rows: int) -> Result: ...
-    def cancel(self) -> None: ...      # wird aus einem anderen Thread aufgerufen
+    def cancel(self) -> None: ...      # called from another thread
     def close(self) -> None: ...
 
 @dataclass
 class Result:
-    columns: list[str] | None          # None: keine Ergebnismenge
+    columns: list[str] | None          # None: no result set
     rows: list[tuple]
     affected: int | None
     truncated: bool
 ```
 
-| Datenbank | Modul | Abbruch |
+| Database | Module | Cancel |
 |---|---|---|
-| SQLite | `sqlite3` (Standardbibliothek) | `Connection.interrupt()` |
+| SQLite | `sqlite3` (standard library) | `Connection.interrupt()` |
 | Postgres | `psycopg` 3 | `Connection.cancel_safe()` |
 
-Eine neue Datenbank braucht ein Modul in `drivers/` und einen Eintrag in der Registry, dazu Splitter-Regeln, falls ihr Dialekt abweicht. Module werden erst bei Bedarf geladen: Wer nur SQLite nutzt, braucht `psycopg` nicht. Treiber aus fremden Paketen (Python Entry Points) sind später möglich.
+A new database needs a module in `drivers/` and an entry in the registry, plus splitter rules if its dialect differs. Modules are only loaded when needed: anyone who only uses SQLite does not need `psycopg`. Drivers from third-party packages (Python entry points) are possible later.
 
-**Postgres mit Zertifikaten (vorgemerkt).** Der Treiber reicht die SSL-Optionen aus der Config unverändert an `psycopg` weiter:
+**SQLite file must exist.** A missing file is an error, because SQLite would otherwise silently create an empty database after a typo in the path. `create = true` in the connection allows creating it.
+
+**Postgres with certificates (planned for later).** The driver passes the SSL options from the config to `psycopg` unchanged:
 
 ```lua
 shop = {
   driver = "postgres",
   -- host, dbname, user ...
   sslmode = "verify-full",
-  sslrootcert = "~/certs/ca.crt",      -- prüft den Server
-  sslcert = "~/certs/client.crt",      -- Anmeldung per Client-Zertifikat
+  sslrootcert = "~/certs/ca.crt",      -- verifies the server
+  sslcert = "~/certs/client.crt",      -- login with a client certificate
   sslkey = "~/certs/client.key",
 }
 ```
 
-`~` in Pfaden löst das Plugin selbst auf. Der private Schlüssel darf nur für den eigenen Benutzer lesbar sein (`chmod 600`), sonst lehnt Postgres ihn ab. Zertifikate liegen nie im Dokument.
+The only exception is `~` in paths, which the plugin expands itself. The private key must be readable only by its owner (`chmod 600`), otherwise the Postgres client library rejects it. Certificates are never stored in the document.
 
-`max_rows` begrenzt die Ausgabe, nicht die Abfrage. `psycopg` lädt das Ergebnis standardmäßig vollständig in den Speicher, bei großen Tabellen hilft vorerst `LIMIT`.
+`max_rows` limits the output, not the query. By default, `psycopg` loads the full result into memory; for large tables, use `LIMIT` for now.
 
-## 7. Installation und Umgebung
+## 7. Installation and environment
 
-### Installation mit lazy.nvim
+### Installation with lazy.nvim
 
 ```lua
 {
@@ -238,45 +242,45 @@ shop = {
 }
 ```
 
-- lazy.nvim klont das Repo und startet nach Installation und Update automatisch `build.lua`. Bei anderen Plugin-Managern übernimmt das `:SqlInstall`.
-- `build.lua` legt eine venv in `stdpath("data")/nvimsql/venv` an und installiert dort `requirements.txt` (`psycopg[binary]`). Das System-Python bleibt unverändert.
-- Der Python-Code des Plugins wird nicht installiert, sondern direkt aus dem Plugin-Ordner gestartet. Er passt dadurch immer zur Lua-Version.
-- Wahl des Interpreters: `python` aus der Config, sonst die venv, sonst `python3`.
-- Schlägt die Einrichtung fehl, z. B. ohne Internet, funktioniert SQLite trotzdem. Bei Postgres verweist die Fehlermeldung auf `:SqlInstall`.
-- Voraussetzungen: `git`, `python3` und das venv-Modul (unter Debian/Ubuntu das Paket `python3-venv`).
-- Nach einem Update des System-Pythons kann die venv unbrauchbar werden. `:checkhealth` erkennt das, `:SqlInstall` legt sie neu an.
+- lazy.nvim clones the repo and runs `build.lua` automatically after installs and updates. With other plugin managers, `:SqlInstall` does this.
+- `build.lua` creates a venv in `stdpath("data")/nvimsql/venv` and installs `requirements.txt` (`psycopg[binary]`) there. The system Python is not changed.
+- The plugin's Python code is not installed but started directly from the plugin folder, so it always matches the Lua version.
+- Choice of interpreter: `python` from the config, otherwise the venv, otherwise `python3`.
+- If setup fails, e.g. without internet access, SQLite still works. For Postgres, the error message points to `:SqlInstall`.
+- Prerequisites: `git`, `python3` and the venv module (the `python3-venv` package on Debian/Ubuntu).
+- After a system Python update, the venv may stop working. `:checkhealth` detects this, and `:SqlInstall` rebuilds it.
 
-Während der Entwicklung reicht `dir = "~/workspace/nvimsql"` statt des Repo-Namens.
+During development, `dir = "~/workspace/nvimsql"` can be used instead of the repo name.
 
-### Umgebung
+### Environment
 
-Auf diesem Rechner geprüft: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` fehlt im System-Python.
+Checked on this machine: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` is missing from the system Python.
 
-- Mindestversionen (Vorschlag): Neovim 0.10, Python 3.10
-- `psycopg[binary]` 3.3.11 ließ sich testweise in einer venv unter Python 3.14 installieren und importieren, ohne Compiler. Gegen eine echte Datenbank ist es noch nicht getestet.
-- SQL-Highlighting in den Blöcken: über Treesitter (Parser `markdown` und `sql`) oder `vim.g.markdown_fenced_languages = { "sql" }`. Das Plugin bringt selbst kein Highlighting mit.
-- `:checkhealth nvimsql` prüft Python, Module und Konfiguration.
+- Minimum versions (proposed): Neovim 0.10, Python 3.10
+- In a test, `psycopg[binary]` 3.3.11 could be installed and imported in a venv under Python 3.14 without a compiler. It has not yet been tested against a real database.
+- SQL highlighting in the blocks: through Treesitter (`markdown` and `sql` parsers) or `vim.g.markdown_fenced_languages = { "sql" }`. The plugin does not provide highlighting itself.
+- `:checkhealth nvimsql` checks Python, modules and configuration.
 
-## 8. Umsetzungsschritte
+## 8. Implementation steps
 
-1. **Python-Kern mit SQLite:** Markdown-Leser, Splitter, Formatter, Treiber, Protokoll.
-   Fertig, wenn sich der Prozess per JSON auf stdin bedienen lässt und die Tests laufen.
-2. **Neovim-Anbindung:** `setup()`, `:SqlRun`, Ergebnistabellen einfügen und ersetzen.
-   Fertig, wenn zweimaliges Ausführen eines Dokuments keine doppelten Ergebnisse erzeugt.
-3. **Visuelle Auswahl und Mappings:** zeichen- und zeilenweise Auswahl, `keymaps`.
-   Fertig, wenn nur die markierten Befehle laufen.
-4. **Postgres und Installation:** Treiber, Passwörter, Dialektregeln, `build.lua`, `:SqlInstall`.
-   Fertig, wenn lazy.nvim das Plugin samt venv einrichtet und Tests gegen eine lokale Postgres-Instanz laufen.
-5. **Komfort und Doku:** `:SqlCancel`, `:SqlConnection`, `:SqlClear`, `:checkhealth`, Hilfe, README.
+1. **Python core with SQLite (done):** Markdown reader, splitter, formatter, driver, protocol.
+   Done when the process can be driven with JSON on stdin and the tests pass.
+2. **Neovim integration:** `setup()`, `:SqlRun`, inserting and replacing result tables.
+   Done when running a document twice does not produce duplicate results.
+3. **Visual selection and mappings:** characterwise and linewise selection, `keymaps`.
+   Done when only the selected statements are run.
+4. **Postgres and installation:** driver, passwords, dialect rules, `build.lua`, `:SqlInstall`.
+   Done when lazy.nvim sets up the plugin including the venv, and tests pass against a local Postgres instance.
+5. **Convenience and docs:** `:SqlCancel`, `:SqlConnection`, `:SqlClear`, `:checkhealth`, help, README.
 
-Tests: `pytest` für Python, Neovim headless für Lua. Die Postgres-Tests werden übersprungen, wenn keine Testdatenbank konfiguriert ist.
+Tests: `pytest` for Python, headless Neovim for Lua. The Postgres tests are skipped if no test database is configured.
 
-## 9. Entscheidungen
+## 9. Decisions
 
-**Entschieden:** Das Dokument ist Markdown, SQL steht in ` ```sql `-Blöcken, Ergebnisse sind echte Markdown-Tabellen. Die Tabelle unter einem Block gehört zu diesem Block, ohne Marker.
+**Decided:** The document is Markdown, SQL lives in ` ```sql ` blocks, and results are real Markdown tables. The table below a block belongs to that block, without markers.
 
-**Ideen für nach Version 1:**
+**Ideas for after version 1:**
 
-- Verbindung pro Block, z. B. ` ```sql shop `
-- Mapping für den Block unter dem Cursor
-- Rückfrage bei `DELETE` / `UPDATE` ohne `WHERE`, `DROP`, `TRUNCATE`, pro Verbindung einschaltbar (`confirm = true`)
+- Connection per block, e.g. ` ```sql shop `
+- Mapping for the block under the cursor
+- Confirmation for `DELETE` / `UPDATE` without `WHERE`, `DROP`, `TRUNCATE`, can be enabled per connection (`confirm = true`)

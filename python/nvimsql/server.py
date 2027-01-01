@@ -1,0 +1,239 @@
+"""JSON protocol on stdin and stdout, one message per line.
+
+Requests: {"id": 1, "method": "run" | "cancel" | "close_session", "params": {...}}
+
+Every request ends with exactly one "done" or "error" event. A run sends one
+"plan" event first and one "result" event per executed statement. Lines and
+columns are 0-based. Columns count bytes, and the end of a selection is
+exclusive; a column of null means the end of the line.
+"""
+
+import json
+import queue
+import sys
+import threading
+import time
+
+from nvimsql.drivers import create_driver
+from nvimsql.formatter import format_error, format_result
+from nvimsql.markdown import find_blocks, position_to_offset
+from nvimsql.splitter import split
+
+EXIT_GRACE_SECONDS = 1
+
+
+class Run:
+    def __init__(self, request_id, params: dict):
+        self.id = request_id
+        self.params = params
+        self.cancelled = threading.Event()
+        self.finished = threading.Event()
+
+
+class Session:
+    """One database connection with its own worker thread."""
+
+    def __init__(self, send):
+        self._send = send
+        self._queue = queue.Queue()
+        self._lock = threading.Lock()
+        self._run = None
+        self._driver = None
+        self._options = None
+        self._thread = threading.Thread(target=self._work, daemon=True)
+        self._thread.start()
+
+    def start(self, run: Run) -> None:
+        with self._lock:
+            if self._run is not None:
+                raise RuntimeError("a run is already in progress")
+            self._run = run
+        self._queue.put(run)
+
+    def cancel(self) -> None:
+        with self._lock:
+            run = self._run
+        if run is not None and not run.cancelled.is_set():
+            run.cancelled.set()
+            threading.Thread(target=self._interrupt, args=(run,), daemon=True).start()
+
+    def close(self) -> None:
+        """Close the connection once the current run is over."""
+        self._queue.put(None)
+
+    def join(self, timeout: float) -> None:
+        self._thread.join(timeout)
+
+    def _interrupt(self, run: Run) -> None:
+        # Repeated, because an interrupt just before a statement starts is lost.
+        # The lock makes sure that it never hits the next run.
+        while True:
+            with self._lock:
+                if run.finished.is_set():
+                    return
+                if self._driver is not None:
+                    try:
+                        self._driver.cancel()
+                    except Exception as error:
+                        print(f"cancel failed: {error}", file=sys.stderr)
+            run.finished.wait(0.05)
+
+    def _work(self) -> None:
+        while (run := self._queue.get()) is not None:
+            try:
+                final = self._execute(run)
+            except Exception as error:
+                final = {"event": "error", "message": _message(error)}
+            with self._lock:
+                run.finished.set()
+                self._run = None
+            self._send({"id": run.id, **final})
+        self._disconnect()
+
+    def _execute(self, run: Run) -> dict:
+        params = run.params
+        options = params["connection"]
+        driver = create_driver(options.get("driver"))
+        plan = _plan(params["text"], params.get("selection"), driver.dialect)
+        # Sent before connecting, so that positions are marked without delay.
+        self._send(
+            {
+                "id": run.id,
+                "event": "plan",
+                "blocks": [
+                    {"block": number, "end_line": block.end_line, "statements": len(statements)}
+                    for number, (block, statements) in enumerate(plan)
+                ],
+            }
+        )
+        failed = False
+        if plan:
+            self._connect(driver, options)
+        for number, (block, statements) in enumerate(plan):
+            for index, sql in enumerate(statements):
+                if run.cancelled.is_set() or (failed and params.get("stop_on_error", True)):
+                    break
+                outcome = self._run_statement(run, sql)
+                outcome["lines"] = [block.indent + line for line in outcome["lines"]]
+                failed = failed or not outcome["ok"]
+                self._send(
+                    {
+                        "id": run.id,
+                        "event": "result",
+                        "block": number,
+                        "statement": index,
+                        **outcome,
+                    }
+                )
+        return {"event": "done", "failed": failed, "cancelled": run.cancelled.is_set()}
+
+    def _run_statement(self, run: Run, sql: str) -> dict:
+        start = time.monotonic()
+        try:
+            result = self._driver.execute(sql, run.params.get("max_rows", 100))
+            lines = format_result(result, run.params.get("max_cell_width", 80))
+            outcome = {
+                "ok": True,
+                "lines": lines,
+                "rows": None if result.columns is None else len(result.rows),
+                "affected": result.affected,
+                "truncated": result.truncated,
+            }
+        except Exception as error:
+            message = "cancelled" if run.cancelled.is_set() else _message(error)
+            outcome = {"ok": False, "lines": format_error(message), "message": message}
+        outcome["duration_ms"] = round((time.monotonic() - start) * 1000)
+        return outcome
+
+    def _connect(self, driver, options: dict) -> None:
+        """Connect with the new driver, unless the options are unchanged."""
+        if self._driver is not None and self._options == options:
+            return
+        self._disconnect()
+        driver.connect(options)
+        with self._lock:
+            self._driver, self._options = driver, options
+
+    def _disconnect(self) -> None:
+        with self._lock:
+            driver, self._driver = self._driver, None
+        if driver is not None:
+            driver.close()
+
+
+class Server:
+    def __init__(self, output):
+        self._output = output
+        self._output_lock = threading.Lock()
+        self._sessions = {}
+
+    def serve(self, lines) -> None:
+        for line in lines:
+            if line.strip():
+                self._handle(line)
+        for session in self._sessions.values():
+            session.close()
+        deadline = time.monotonic() + EXIT_GRACE_SECONDS
+        for session in self._sessions.values():
+            session.join(max(0, deadline - time.monotonic()))
+        for session in self._sessions.values():
+            session.cancel()
+        for session in self._sessions.values():
+            session.join(EXIT_GRACE_SECONDS)
+
+    def _handle(self, line) -> None:
+        request_id = None
+        try:
+            request = json.loads(line)
+            request_id = request["id"]
+            method, params = request["method"], request["params"]
+            key = params["session"]
+            if method == "run":
+                if key not in self._sessions:
+                    self._sessions[key] = Session(self._send)
+                self._sessions[key].start(Run(request_id, params))
+                return  # the session sends the final event
+            if method == "cancel":
+                if key in self._sessions:
+                    self._sessions[key].cancel()
+            elif method == "close_session":
+                if session := self._sessions.pop(key, None):
+                    session.cancel()
+                    session.close()
+            else:
+                raise ValueError(f"unknown method: {method}")
+            self._send({"id": request_id, "event": "done"})
+        except Exception as error:
+            self._send({"id": request_id, "event": "error", "message": _message(error)})
+
+    def _send(self, message: dict) -> None:
+        data = json.dumps(message).encode() + b"\n"
+        with self._output_lock:
+            self._output.write(data)
+            self._output.flush()
+
+
+def _plan(text: str, selection: dict | None, dialect: str) -> list:
+    """Return (block, statements) for all blocks that have something to run."""
+    start, end = 0, len(text)
+    if selection is not None:
+        start = position_to_offset(text, *selection["start"])
+        end = position_to_offset(text, *selection["end"])
+    plan = []
+    for block in find_blocks(text):
+        sql = text[max(start, block.start) : max(0, min(end, block.end))]
+        if statements := split(sql, dialect):
+            plan.append((block, statements))
+    return plan
+
+
+def _message(error: Exception) -> str:
+    if isinstance(error, KeyError):
+        return f"missing field: {error.args[0]}"
+    return str(error) or type(error).__name__
+
+
+def main() -> None:
+    output = sys.stdout.buffer
+    sys.stdout = sys.stderr  # stray prints must not break the protocol
+    Server(output).serve(sys.stdin.buffer)
