@@ -16,6 +16,7 @@ class MarkdownError(Exception):
 
 @dataclass(frozen=True)
 class Block:
+    start_line: int  # line of the opening fence, 0-based
     end_line: int  # line of the closing fence, 0-based
     start: int  # character offsets of the content in the document
     end: int
@@ -36,7 +37,7 @@ def find_blocks(text: str) -> list[Block]:
             closing = line.strip()
             if len(closing) >= len(fence) and set(closing) == {fence[0]}:
                 if is_sql:
-                    blocks.append(Block(number, content_start, offset, indent))
+                    blocks.append(Block(open_line, number, content_start, offset, indent))
                 fence = None
         elif match := _OPEN.match(line):
             spaces, marker, info = match.groups()

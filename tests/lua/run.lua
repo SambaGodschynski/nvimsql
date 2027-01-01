@@ -286,6 +286,56 @@ function tests.invalid_connections_are_rejected()
   setup()
 end
 
+function tests.block_under_the_cursor()
+  setup({ keymaps = { run_block = "<Space>b" } })
+  for _, line in ipairs({ 5, 7, 8 }) do
+    document(TWO_BLOCKS)
+    keys(line .. "G<Space>b")
+    equal({ "| c   |", "| 3   |", "| d   |", "| 4   |" }, results())
+  end
+  document(TWO_BLOCKS)
+  keys("4G<Space>b")
+  equal({ "nvimsql: no SQL to run" }, messages)
+  setup()
+end
+
+function tests.cancel()
+  document("```sql\n" .. SLOW:gsub("2000000", "2000000000") .. "\n```")
+  messages = {}
+  vim.cmd.SqlCancel()
+  equal({ "nvimsql: nothing is running" }, messages)
+  messages = {}
+  vim.cmd.SqlRun()
+  vim.wait(200)
+  vim.cmd.SqlCancel()
+  wait()
+  equal({ "nvimsql: cancelled" }, messages)
+end
+
+function tests.clear()
+  local text = "```sql\nSELECT 1;\n```\ntext\n~~~sql\nSELECT 2;\n~~~\n\nmine:\n\n| a |\n|---|\n\n"
+    .. "````md\n```sql\n```\n\n| b |\n|---|\n````\n```lua\n```\n\n| c |\n|---|"
+  document(text)
+  run()
+  assert(#lines() > #vim.split(text, "\n"))
+  vim.cmd.SqlClear()
+  -- The blank line that separated the first table from the text stays.
+  equal(vim.split((text:gsub("```\ntext", "```\n\ntext")), "\n"), lines())
+  local tick = vim.b.changedtick
+  vim.cmd.SqlClear()
+  equal(tick, vim.b.changedtick)
+end
+
+function tests.health()
+  setup()
+  vim.cmd("checkhealth nvimsql")
+  local report = table.concat(lines(), "\n")
+  vim.cmd("bwipeout!")
+  for _, expected in ipairs({ "Python 3", "memory (default): connected", "missing: database not found" }) do
+    assert(report:find(expected, 1, true), report)
+  end
+end
+
 function tests.unknown_options_are_rejected()
   equal({ false, "nvimsql: unknown option: max_row" }, { pcall(nvimsql.setup, { max_row = 1 }) })
   equal({ false, "nvimsql: unknown option: keymaps.run" }, { pcall(nvimsql.setup, { keymaps = { run = "x" } }) })

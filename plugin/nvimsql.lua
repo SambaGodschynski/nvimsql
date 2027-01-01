@@ -11,6 +11,14 @@ vim.api.nvim_create_user_command("SqlRun", function(args)
   end
 end, { range = true, desc = "Run the SQL blocks in the buffer or in the given lines" })
 
+vim.api.nvim_create_user_command("SqlCancel", function()
+  require("nvimsql").cancel()
+end, { desc = "Cancel the running SQL in the buffer" })
+
+vim.api.nvim_create_user_command("SqlClear", function()
+  require("nvimsql").clear()
+end, { desc = "Remove all SQL result tables in the buffer" })
+
 vim.api.nvim_create_user_command("SqlInstall", function()
   require("nvimsql.install").run()
 end, { desc = "Set up or update the Python environment of nvimsql" })
@@ -18,6 +26,10 @@ end, { desc = "Set up or update the Python environment of nvimsql" })
 vim.keymap.set("n", "<Plug>(nvimsql-run-all)", function()
   require("nvimsql").run()
 end, { desc = "Run all SQL blocks" })
+
+vim.keymap.set("n", "<Plug>(nvimsql-run-block)", function()
+  require("nvimsql").run_block()
+end, { desc = "Run the SQL block under the cursor" })
 
 vim.keymap.set("x", "<Plug>(nvimsql-run-selection)", function()
   require("nvimsql").run_selection()

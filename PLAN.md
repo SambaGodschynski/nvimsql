@@ -2,7 +2,7 @@
 
 Neovim plugin that runs SQL from Markdown documents. Statements live in ` ```sql ` blocks, and the result appears as a Markdown table below the block. The document always remains valid Markdown.
 
-Status: steps 1 to 4 are done, step 5 (convenience and docs) is next.
+Status: version 1 is complete.
 
 ## 1. Requirements
 
@@ -12,6 +12,7 @@ Status: steps 1 to 4 are done, step 5 (convenience and docs) is next.
 | 2 | Key bindings set in the config | `keymaps` in `setup()`; nothing is bound by default |
 | 3 | Run all statements in the document | `:SqlRun` / `<Plug>(nvimsql-run-all)` |
 | 4 | Run only the visual selection | `<Plug>(nvimsql-run-selection)` |
+| – | Run only the block under the cursor | `<Plug>(nvimsql-run-block)` |
 | 5 | Result as an MD table below the statement | table directly below the SQL block, see section 4 |
 | 6 | Connect through Python modules | Python process with drivers, see sections 3 and 6 |
 | 7 | SQLite and Postgres first, extensible | one module per database with a shared interface |
@@ -81,7 +82,7 @@ require("nvimsql").setup({
       password_env = "SHOP_DB_PASSWORD",
     },
   },
-  keymaps = { run_all = "<leader>sa", run_selection = "<leader>ss" },
+  keymaps = { run_all = "<leader>sa", run_block = "<leader>sb", run_selection = "<leader>ss" },
   max_rows = 100,
   max_cell_width = 80,
   stop_on_error = true,
@@ -121,7 +122,7 @@ extmarks                       line/stdio  format tables
 {"id": 1, "event": "done", "failed": false, "cancelled": false}
 ```
 
-Other methods: `cancel`, `close_session`. Every request ends with exactly one `done` or `error` event; `error` means the request itself failed, e.g. no connection. Lines and columns are 0-based, and columns count bytes. A selection is `{"start": [line, column], "end": [line, column]}` with an exclusive end. `end_line` is the line with the closing fence. Lua marks all fence lines with extmarks before sending the text and uses `end_line` to pick the right one, so results land in the right place even if the user keeps typing.
+Other methods: `cancel`, `close_session`. Every request ends with exactly one `done` or `error` event; `error` means the request itself failed, e.g. no connection. Lines and columns are 0-based, and columns count bytes. A selection is `{"start": [line, column], "end": [line, column]}` with an exclusive end, or `{"block_at": line}` for the block under the cursor. `end_line` is the line with the closing fence. Lua marks all fence lines with extmarks before sending the text and uses `end_line` to pick the right one, so results land in the right place even if the user keeps typing.
 
 Queries run in one worker thread per session so that the main thread can receive `cancel`. Only the protocol writes to stdout; logs go to stderr.
 
@@ -141,6 +142,7 @@ pyproject.toml                pytest settings
 requirements.txt              Python packages for the venv
 python/nvimsql/__main__.py    entry point
 python/nvimsql/server.py      protocol, sessions, worker
+python/nvimsql/check.py       connection check for :checkhealth
 python/nvimsql/markdown.py    find ```sql blocks
 python/nvimsql/splitter.py    split SQL into statements
 python/nvimsql/formatter.py   Markdown tables
@@ -288,7 +290,7 @@ Checked on this machine: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` 
    Done when only the selected statements are run.
 4. **Postgres and installation (done):** driver, passwords, dialect rules, `build.lua`, `:SqlInstall`.
    Done when lazy.nvim sets up the plugin including the venv, and tests pass against a local Postgres instance.
-5. **Convenience and docs:** `:SqlCancel`, `:SqlClear`, `:checkhealth`, help, README.
+5. **Convenience and docs (done):** `:SqlCancel`, `:SqlClear`, `:checkhealth`, help, README.
 
 Tests: `python3 -m pytest` for Python, `nvim --clean --headless -l tests/lua/run.lua` for Lua. The Postgres tests are skipped unless `NVIMSQL_TEST_POSTGRES` contains a connection string such as `host=localhost user=postgres password=test`.
 
@@ -298,5 +300,4 @@ Tests: `python3 -m pytest` for Python, `nvim --clean --headless -l tests/lua/run
 
 **Ideas for after version 1:**
 
-- Mapping for the block under the cursor
 - Confirmation for `DELETE` / `UPDATE` without `WHERE`, `DROP`, `TRUNCATE`, can be enabled per connection (`confirm = true`)

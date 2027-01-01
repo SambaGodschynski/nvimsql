@@ -106,4 +106,39 @@ function M.set_tables(bufnr, fence_line, tables)
   end
 end
 
+--- Lines with the closing fences of all SQL blocks. Follows the same rules as
+--- find_blocks in python/nvimsql/markdown.py.
+local function sql_block_ends(bufnr)
+  local result = {}
+  local fence, is_sql
+  for index, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)) do
+    local text = vim.trim(line)
+    local marker = text:match("^```+") or text:match("^~~~+")
+    if fence then
+      if marker == text and marker:sub(1, 1) == fence:sub(1, 1) and #marker >= #fence then
+        if is_sql then
+          result[#result + 1] = index - 1
+        end
+        fence = nil
+      end
+    elseif marker then
+      local info = text:sub(#marker + 1)
+      if marker:sub(1, 1) == "~" or not info:find("`", 1, true) then
+        fence = marker
+        is_sql = (info:match("%S+") or ""):lower() == "sql"
+      end
+    end
+  end
+  return result
+end
+
+function M.clear_tables(bufnr)
+  local ends = sql_block_ends(bufnr)
+  for index = #ends, 1, -1 do -- from the bottom, so that the other lines stay valid
+    if M.tables_end(bufnr, ends[index]) > ends[index] + 1 then
+      M.set_tables(bufnr, ends[index], {})
+    end
+  end
+end
+
 return M

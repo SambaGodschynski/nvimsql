@@ -123,6 +123,13 @@ function M.run(bufnr, selection)
   }, on_event)
 end
 
+function M.cancel(bufnr)
+  if not running[bufnr] then
+    return notify("nothing is running", vim.log.levels.WARN)
+  end
+  client.request("cancel", { session = bufnr })
+end
+
 function M.is_running(bufnr)
   return running[bufnr] == true
 end

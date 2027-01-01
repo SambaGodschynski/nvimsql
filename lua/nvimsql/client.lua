@@ -34,17 +34,21 @@ local function dispatch(line)
   end
 end
 
-local function start()
-  local python_path = PYTHON_DIR
-  if vim.env.PYTHONPATH and vim.env.PYTHONPATH ~= "" then
-    python_path = python_path .. ":" .. vim.env.PYTHONPATH
+--- Environment in which Python finds the nvimsql package.
+function M.environment()
+  local inherited = vim.env.PYTHONPATH
+  if inherited and inherited ~= "" then
+    return { PYTHONPATH = PYTHON_DIR .. ":" .. inherited }
   end
+  return { PYTHONPATH = PYTHON_DIR }
+end
 
+local function start()
   local this ---@type vim.SystemObj
   local stdout, stderr = "", ""
   this = vim.system({ config.python(), "-m", "nvimsql" }, {
     stdin = true,
-    env = { PYTHONPATH = python_path },
+    env = M.environment(),
     stdout = function(_, data)
       stdout = stdout .. (data or "")
       local lines = vim.split(stdout, "\n", { plain = true })

@@ -3,7 +3,7 @@ local M = {}
 local defaults = {
   python = nil, -- default: the venv from :SqlInstall, otherwise python3
   connections = {}, -- list of { name = ..., driver = ..., ... }, the first one is the default
-  keymaps = { run_all = nil, run_selection = nil },
+  keymaps = { run_all = nil, run_block = nil, run_selection = nil },
   max_rows = 100,
   max_cell_width = 80,
   stop_on_error = true,
@@ -11,7 +11,7 @@ local defaults = {
 
 -- Listed separately, because options without a default do not show up above.
 local option_names = vim.list_extend({ "python" }, vim.tbl_keys(defaults))
-local keymap_names = { "run_all", "run_selection" }
+local keymap_names = { "run_all", "run_block", "run_selection" }
 
 M.options = vim.deepcopy(defaults)
 

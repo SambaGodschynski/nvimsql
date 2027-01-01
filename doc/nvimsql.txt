@@ -1,0 +1,107 @@
+*nvimsql.txt*  Run SQL blocks and insert the results as Markdown tables
+
+==============================================================================
+CONTENTS                                                    *nvimsql-contents*
+
+    1. Usage ................................ |nvimsql-usage|
+    2. Commands ............................. |nvimsql-commands|
+    3. Setup ................................ |nvimsql-setup|
+    4. Connections .......................... |nvimsql-connections|
+    5. Mappings ............................. |nvimsql-mappings|
+    6. Lua API .............................. |nvimsql-api|
+
+==============================================================================
+1. USAGE                                                       *nvimsql-usage*
+
+Write SQL in a fenced block and run it with |:SqlRun|: >
+
+    ```sql
+    -- db: shop
+    SELECT id, name FROM users;
+    ```
+<
+The results appear as tables below the block. Running the block again replaces
+all tables directly below it, including hand-written ones. Text between the
+block and a table protects the table.
+
+"-- db: name" selects a connection and must be the first comment of the block.
+Without it, the first configured connection is used.
+
+==============================================================================
+2. COMMANDS                                                 *nvimsql-commands*
+
+                                                                     *:SqlRun*
+:[range]SqlRun          Run all SQL blocks in the buffer, or only the SQL in
+                        the lines of [range].
+
+                                                                  *:SqlCancel*
+:SqlCancel              Cancel the run in the current buffer.
+
+                                                                   *:SqlClear*
+:SqlClear               Remove the tables directly below all SQL blocks.
+
+                                                                 *:SqlInstall*
+:SqlInstall             Install or update the Python packages in
+                        stdpath("data")/nvimsql/venv.
+
+Use `:checkhealth nvimsql` to check Python and all connections.
+
+==============================================================================
+3. SETUP                                                       *nvimsql-setup*
+
+Defaults: >lua
+
+    require("nvimsql").setup({
+      connections = {},
+      keymaps = {},
+      max_rows = 100,
+      max_cell_width = 80,
+      stop_on_error = true,
+      python = nil,
+    })
+<
+connections     List of connections, see |nvimsql-connections|.
+keymaps         Keys for run_all, run_block and run_selection.
+max_rows        Maximum number of rows per table.
+max_cell_width  Longer values are cut off.
+stop_on_error   Stop the run at the first error.
+python          Python interpreter. Default: the one set up by |:SqlInstall|,
+                otherwise python3.
+
+==============================================================================
+4. CONNECTIONS                                           *nvimsql-connections*
+
+Every connection needs a unique `name` and a `driver`. The first one is the
+default.
+
+sqlite ~
+    path            Database file, or ":memory:".
+    create          true: create the file if it is missing.
+
+postgres ~
+    password_env    Environment variable that contains the password.
+    ...             All libpq connection parameters, e.g. host, port, dbname,
+                    user, sslmode, sslrootcert, sslcert, sslkey.
+
+COPY ... FROM STDIN and COPY ... TO STDOUT are not supported.
+
+==============================================================================
+5. MAPPINGS                                                 *nvimsql-mappings*
+
+<Plug>(nvimsql-run-all)         Normal mode: run all SQL blocks.
+<Plug>(nvimsql-run-block)       Normal mode: run the block under the cursor.
+<Plug>(nvimsql-run-selection)   Visual mode: run the selected SQL. Blockwise
+                                selections are not supported.
+
+==============================================================================
+6. LUA API                                                       *nvimsql-api*
+
+require("nvimsql").setup({options})
+require("nvimsql").run()
+require("nvimsql").run_block()
+require("nvimsql").run_lines({first}, {last})
+require("nvimsql").run_selection()
+require("nvimsql").cancel()
+require("nvimsql").clear()
+
+ vim:tw=78:ts=8:ft=help:norl:

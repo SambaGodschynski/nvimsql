@@ -6,6 +6,8 @@ Every request ends with exactly one "done" or "error" event. A run sends one
 "plan" event first and one "result" event per executed statement. Lines and
 columns are 0-based. Columns count bytes, and the end of a selection is
 exclusive; a column of null means the end of the line.
+A selection is {"start": [line, column], "end": [line, column]}, or
+{"block_at": line} for the block that contains the line.
 
 A run gets the list of all configured connections. Each SQL block chooses one
 by name with a "-- db: name" comment; without it, the first one is used.
@@ -231,11 +233,14 @@ def _plan(text: str, selection: dict | None, connections: dict, drivers: dict) -
     """Return (block, connection name, statements) for all blocks with something
     to run. Adds a driver to drivers for every connection that is used."""
     start, end = 0, len(text)
-    if selection is not None:
+    block_at = (selection or {}).get("block_at")
+    if selection is not None and block_at is None:
         start = position_to_offset(text, *selection["start"])
         end = position_to_offset(text, *selection["end"])
     plan = []
     for block in find_blocks(text):
+        if block_at is not None and not block.start_line <= block_at <= block.end_line:
+            continue
         sql = text[max(start, block.start) : max(0, min(end, block.end))]
         if not sql.strip():
             continue
