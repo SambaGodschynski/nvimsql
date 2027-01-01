@@ -7,6 +7,7 @@ local defaults = {
   max_rows = 100,
   max_cell_width = 80,
   stop_on_error = true,
+  completion = true, -- set 'omnifunc' for SQL blocks
 }
 
 -- Listed separately, because options without a default do not show up above.

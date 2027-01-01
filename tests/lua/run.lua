@@ -336,6 +336,93 @@ function tests.health()
   end
 end
 
+--- Complete at the "|" in the SQL and return the offered words.
+local function complete(sql, fence)
+  local completion = require("nvimsql.completion")
+  document((fence or "```sql") .. "\n" .. sql .. "\n```")
+  vim.o.virtualedit = "all"
+  for index, line in ipairs(lines()) do
+    local column = line:find("|", 1, true)
+    if column then
+      vim.api.nvim_buf_set_lines(0, index - 1, index, false, { (line:gsub("|", "", 1)) })
+      vim.api.nvim_win_set_cursor(0, { index, column - 1 })
+    end
+  end
+  local start = completion.omnifunc(1, "")
+  if start < 0 then
+    return start
+  end
+  local cursor = vim.api.nvim_win_get_cursor(0)
+  local base = vim.api.nvim_get_current_line():sub(start + 1, cursor[2])
+  return vim.tbl_map(function(item)
+    return item.word
+  end, completion.omnifunc(0, base))
+end
+
+function tests.completion()
+  local path = vim.fn.tempname()
+  local file = { name = "file", driver = "sqlite", path = path, create = true }
+  nvimsql.setup({ connections = { file, { name = "gone", driver = "sqlite", path = "/gone.db" } } })
+  document("```sql\nCREATE TABLE orders (id int, total int, \"order\" int);\n"
+    .. "CREATE TABLE users (id int, name text);\nCREATE VIEW old_orders AS SELECT id AS old_id FROM orders;\n```")
+  run()
+
+  equal(-3, complete("SELECT |")) -- starts loading
+  assert(vim.wait(5000, function()
+    return complete("SELECT |") ~= -3
+  end, 20))
+  equal({ "old_orders", "orders", "users" }, complete("SELECT * FROM |"))
+  equal({ "orders" }, complete("SELECT * FROM OR|"))
+  equal({ "id", "total", '"order"' }, complete("SELECT orders.|"))
+  equal({ "total" }, complete("SELECT o.t| FROM orders AS o"))
+  equal({ "id", "name" }, complete("SELECT *\nFROM orders o, users u\nWHERE u.|"))
+  equal({ "id", "name" }, complete("SELECT 1 FROM orders x; SELECT x.| FROM main.users x; SELECT 1"))
+  equal({ "id", "name", "old_orders", "orders", "users", "old_id", "total", '"order"' }, complete("SELECT | FROM users -- orders"))
+  equal({ '"orders"' }, complete('SELECT * FROM "ord|'))
+  equal({}, complete("SELECT nothing.|"))
+  equal({ "orders" }, complete("  SELECT * FROM ord|", "  ~~~ sql"))
+
+  -- Changes made with the plugin are noticed.
+  document("```sql\nCREATE TABLE later (x);\n```")
+  run()
+  equal(-3, complete("SELECT * FROM lat|"))
+  assert(vim.wait(5000, function()
+    return vim.deep_equal(complete("SELECT * FROM lat|"), { "later" })
+  end, 20))
+
+  messages = {}
+  equal(-3, complete("-- db: nope\nSELECT |"))
+  equal({ "nvimsql: unknown connection: nope" }, messages)
+  messages = {}
+  equal(-3, complete("-- db: gone\nSELECT |"))
+  assert(vim.wait(5000, function()
+    return #messages > 0
+  end, 20))
+  assert(messages[1]:find("gone: database not found"), messages[1])
+  setup()
+end
+
+function tests.completion_outside_of_sql_blocks()
+  local completion = require("nvimsql.completion")
+  document("text\n```sql\n```")
+  vim.cmd([[
+    function! Original(findstart, base)
+      return a:findstart ? 2 : [a:base . "!"]
+    endfunction
+  ]])
+  vim.bo.omnifunc = "Original"
+
+  completion.attach(vim.api.nvim_get_current_buf())
+  equal(2, completion.omnifunc(1, ""))
+  equal({ "it's!" }, completion.omnifunc(0, "it's"))
+
+  vim.cmd("enew!")
+  vim.bo.filetype = "lua"
+  vim.bo.omnifunc = "Original"
+  completion.attach(vim.api.nvim_get_current_buf())
+  equal("Original", vim.bo.omnifunc)
+end
+
 function tests.unknown_options_are_rejected()
   equal({ false, "nvimsql: unknown option: max_row" }, { pcall(nvimsql.setup, { max_row = 1 }) })
   equal({ false, "nvimsql: unknown option: keymaps.run" }, { pcall(nvimsql.setup, { keymaps = { run = "x" } }) })

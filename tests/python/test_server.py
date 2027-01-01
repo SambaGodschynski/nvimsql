@@ -80,8 +80,8 @@ def test_run_document(client):
     text += "text\n" + block("SELECT x FROM a")
     plan, *_, done = events = client.run(text)
     assert plan["blocks"] == [
-        {"block": 0, "end_line": 4, "statements": 2},
-        {"block": 1, "end_line": 8, "statements": 1},
+        {"block": 0, "end_line": 4, "statements": 2, "connection": "main"},
+        {"block": 1, "end_line": 8, "statements": 1, "connection": "main"},
     ]
     assert [(r["block"], r["statement"], r["ok"]) for r in results(events)] == [
         (0, 0, True),
@@ -138,6 +138,19 @@ def test_nothing_runs_if_a_connection_fails(client):
     assert events[-1]["message"].startswith("gone: database not found")
     assert not client.run(block("CREATE TABLE a (x);"))[-1]["failed"]
     assert "available: main, shop, gone" in client.run(block("-- db: x", "SELECT 1;"))[-1]["message"]
+
+
+def test_schema(client):
+    events = client.run(block("CREATE TABLE a (x int);", "-- c\nSELECT 1;", "/* c */ drop table if exists b;"))
+    assert [r["schema_changed"] for r in results(events)] == [True, False, True]
+    assert events[0]["blocks"][0]["connection"] == "main"
+    client.start(block(ENDLESS))
+    assert client.receive()["event"] == "plan"
+    client.send("schema", connection=client.connections[0])
+    answer = client.receive()  # also works during a run
+    assert answer["schema"]["tables"][0]["columns"] == [{"name": "x", "word": "x", "type": "int"}]
+    client.send("schema", connection={"name": "gone", "driver": "sqlite", "path": "/x.db", "create": True})
+    assert client.receive()["message"].startswith("gone: database not found")
 
 
 def test_cancel(client):

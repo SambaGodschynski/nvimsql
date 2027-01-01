@@ -55,4 +55,9 @@ function M.clear()
   require("nvimsql.buffer").clear_tables(vim.api.nvim_get_current_buf())
 end
 
+--- Forget all table and column names. They are loaded again when needed.
+function M.refresh()
+  require("nvimsql.completion").invalidate()
+end
+
 return M

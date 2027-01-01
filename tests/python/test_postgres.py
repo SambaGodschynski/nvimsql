@@ -77,6 +77,25 @@ def test_copy_to_client_is_rejected(db):
 
 
 @needs_database
+def test_schema(db):
+    db.execute("BEGIN", 10)
+    db.execute('CREATE SCHEMA nvimsql_test CREATE TABLE "Big" (id int, "two words" varchar(5))', 10)
+    db.execute("CREATE VIEW nvimsql_test.v AS SELECT 1 AS one", 10)
+    db.execute("CREATE FUNCTION nvimsql_test.f(x int) RETURNS int LANGUAGE sql AS 'SELECT 1'", 10)
+    schema = db.schema()
+    db.execute("ROLLBACK", 10)
+    big, view = [table for table in schema.tables if table.schema == "nvimsql_test"]
+    assert (big.name, big.word, big.visible, big.kind) == ("Big", '"Big"', False, "table")
+    assert big.columns == [
+        {"name": "id", "word": "id", "type": "integer"},
+        {"name": "two words", "word": '"two words"', "type": "character varying(5)"},
+    ]
+    assert (view.name, view.kind) == ("v", "view")
+    [function] = [function for function in schema.functions if function.schema == "nvimsql_test"]
+    assert (function.name, function.arguments) == ("f", "(x integer)")
+
+
+@needs_database
 def test_cancel(db):
     threading.Timer(0.3, db.cancel).start()
     start = time.monotonic()

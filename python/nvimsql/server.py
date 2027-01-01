@@ -1,6 +1,6 @@
 """JSON protocol on stdin and stdout, one message per line.
 
-Requests: {"id": 1, "method": "run" | "cancel" | "close_session", "params": {...}}
+Requests: {"id": 1, "method": "run" | "cancel" | "close_session" | "schema", "params": {...}}
 
 Every request ends with exactly one "done" or "error" event. A run sends one
 "plan" event first and one "result" event per executed statement. Lines and
@@ -15,9 +15,11 @@ by name with a "-- db: name" comment; without it, the first one is used.
 
 import json
 import queue
+import re
 import sys
 import threading
 import time
+from dataclasses import asdict
 
 from nvimsql.drivers import create_driver
 from nvimsql.formatter import format_error, format_result
@@ -25,6 +27,12 @@ from nvimsql.markdown import connection_name, find_blocks, position_to_offset
 from nvimsql.splitter import split
 
 EXIT_GRACE_SECONDS = 1
+
+# Statements after which table or column names may be different. COMMIT is
+# included, as other connections do not see the changes before.
+_CHANGES_SCHEMA = re.compile(
+    r"(?:\s|--[^\n]*\n|/\*.*?\*/)*(?:CREATE|ALTER|DROP|COMMIT|END)\b", re.IGNORECASE | re.DOTALL
+)
 
 
 class Run:
@@ -109,8 +117,13 @@ class Session:
                 "id": run.id,
                 "event": "plan",
                 "blocks": [
-                    {"block": number, "end_line": block.end_line, "statements": len(statements)}
-                    for number, (block, _, statements) in enumerate(plan)
+                    {
+                        "block": number,
+                        "end_line": block.end_line,
+                        "statements": len(statements),
+                        "connection": name,
+                    }
+                    for number, (block, name, statements) in enumerate(plan)
                 ],
             }
         )
@@ -149,6 +162,7 @@ class Session:
                 "rows": None if result.columns is None else len(result.rows),
                 "affected": result.affected,
                 "truncated": result.truncated,
+                "schema_changed": bool(_CHANGES_SCHEMA.match(sql)),
             }
         except Exception as error:
             message = "cancelled" if run.cancelled.is_set() else _message(error)
@@ -164,7 +178,7 @@ class Session:
                 return
             self._disconnect(name)
         try:
-            driver.connect({key: value for key, value in options.items() if key != "name"})
+            driver.connect(_driver_options(options))
         except Exception as error:
             raise RuntimeError(f"{name}: {_message(error)}") from error
         self._open[name] = driver, options
@@ -203,6 +217,11 @@ class Server:
             request = json.loads(line)
             request_id = request["id"]
             method, params = request["method"], request["params"]
+            if method == "schema":
+                # Uses its own connection, so that it works during a run.
+                arguments = (request_id, params["connection"])
+                threading.Thread(target=self._load_schema, args=arguments, daemon=True).start()
+                return
             key = params["session"]
             if method == "run":
                 if key not in self._sessions:
@@ -221,6 +240,18 @@ class Server:
             self._send({"id": request_id, "event": "done"})
         except Exception as error:
             self._send({"id": request_id, "event": "error", "message": _message(error)})
+
+    def _load_schema(self, request_id, options: dict) -> None:
+        try:
+            driver = create_driver(options.get("driver"))
+            driver.connect({**_driver_options(options), "create": False})
+            try:
+                event = {"event": "done", "schema": asdict(driver.schema())}
+            finally:
+                driver.close()
+        except Exception as error:
+            event = {"event": "error", "message": f"{options.get('name')}: {_message(error)}"}
+        self._send({"id": request_id, **event})
 
     def _send(self, message: dict) -> None:
         data = json.dumps(message).encode() + b"\n"
@@ -255,6 +286,10 @@ def _plan(text: str, selection: dict | None, connections: dict, drivers: dict) -
         if statements := split(sql, drivers[name].dialect):
             plan.append((block, name, statements))
     return plan
+
+
+def _driver_options(connection: dict) -> dict:
+    return {key: value for key, value in connection.items() if key != "name"}
 
 
 def _message(error: Exception) -> str:

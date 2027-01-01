@@ -40,6 +40,7 @@ function M.run(bufnr, selection)
   local blocks = {} -- by block number: { mark, statements, tables }
   local stats = { statements = 0, rows = 0, duration_ms = 0, truncated = false }
   local last_error, lost_results
+  local changed_schemas = {} -- by connection name
   local own_tick -- changedtick after our last edit
 
   local function write(block)
@@ -64,6 +65,9 @@ function M.run(bufnr, selection)
 
   local function finish(event)
     running[bufnr] = nil
+    for name in pairs(changed_schemas) do
+      require("nvimsql.completion").invalidate(name)
+    end
     if vim.api.nvim_buf_is_loaded(bufnr) then
       for _, block in pairs(blocks) do
         write(block) -- blocks that were stopped halfway
@@ -92,6 +96,7 @@ function M.run(bufnr, selection)
         blocks[block.block] = {
           mark = marks[block.end_line],
           statements = block.statements,
+          connection = block.connection,
           tables = {},
         }
       end
@@ -103,6 +108,9 @@ function M.run(bufnr, selection)
       last_error = last_error or event.message
       local block = blocks[event.block]
       table.insert(block.tables, event.lines)
+      if event.schema_changed then
+        changed_schemas[block.connection] = true
+      end
       if #block.tables == block.statements and vim.api.nvim_buf_is_loaded(bufnr) then
         write(block)
       end

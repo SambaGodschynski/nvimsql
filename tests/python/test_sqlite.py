@@ -43,6 +43,18 @@ def test_invalid_utf8_is_shown(db):
     assert db.execute("SELECT CAST(x'ff41' AS TEXT)", 10).rows == [("\ufffdA",)]
 
 
+def test_schema(db):
+    db.execute('CREATE TABLE "Order Items" (Id INTEGER, "group" TEXT, twice AS (Id * 2))', 10)
+    db.execute("CREATE TEMP VIEW v AS SELECT 1 AS one", 10)
+    db.execute("CREATE VIEW broken AS SELECT * FROM missing", 10)
+    tables = {table.name: table for table in db.schema().tables}
+    assert list(tables) == ["Order Items", "a", "broken", "v"]
+    assert tables["Order Items"].word == '"Order Items"'
+    assert [c["word"] for c in tables["Order Items"].columns] == ["Id", '"group"', "twice"]
+    assert (tables["v"].kind, tables["v"].columns[0]["name"]) == ("view", "one")
+    assert tables["broken"].columns == []
+
+
 def test_missing_database_is_not_created(tmp_path):
     path = tmp_path / "typo.db"
     with pytest.raises(FileNotFoundError, match="database not found: .*typo.db"):

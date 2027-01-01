@@ -1,13 +1,31 @@
+import json
 import os
 
 import psycopg
 from psycopg.pq import TransactionStatus
 from psycopg.types.string import TextLoader
 
-from nvimsql.drivers.base import Driver, Result
+from nvimsql.drivers.base import Driver, Function, Result, Schema, Table
 
 PATH_OPTIONS = ("sslrootcert", "sslcert", "sslkey", "sslcrl", "sslcrldir", "passfile")
 DEFAULTS = {"application_name": "nvimsql", "client_encoding": "utf8", "connect_timeout": 10}
+TABLES = """
+SELECT c.relname, quote_ident(c.relname), n.nspname, quote_ident(n.nspname), pg_table_is_visible(c.oid),
+       CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END,
+       (SELECT coalesce(json_agg(json_build_object('name', a.attname, 'word', quote_ident(a.attname),
+                                 'type', format_type(a.atttypid, a.atttypmod)) ORDER BY a.attnum), '[]')
+        FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped)
+FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+ORDER BY c.relname, n.nspname
+"""
+FUNCTIONS = """
+SELECT p.proname, quote_ident(p.proname), n.nspname, quote_ident(n.nspname), pg_function_is_visible(p.oid),
+       '(' || pg_get_function_arguments(p.oid) || ')'
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema' AND p.prorettype <> 'trigger'::regtype
+ORDER BY p.proname, n.nspname
+"""
 COUNTED = ("INSERT", "UPDATE", "DELETE", "MERGE", "COPY")
 
 
@@ -56,6 +74,13 @@ class PostgresDriver(Driver):
                 message += "\nThe connection was closed."
             raise RuntimeError(message) from error
 
+    def schema(self) -> Schema:
+        with self._connection.cursor() as cursor:
+            # Connections return JSON as text, see connect()
+            tables = [Table(*row, json.loads(columns)) for *row, columns in cursor.execute(TABLES)]
+            functions = [Function(*row) for row in cursor.execute(FUNCTIONS)]
+        return Schema(tables, functions)
+
     def is_usable(self) -> bool:
         return self._connection is not None and not self._connection.closed
 
@@ -73,6 +98,7 @@ def connection_parameters(options: dict) -> dict:
     """Everything that is not handled here goes to the Postgres client library."""
     parameters = {**DEFAULTS, **options}
     parameters.pop("driver", None)
+    parameters.pop("create", None)  # only for SQLite
     if variable := parameters.pop("password_env", None):
         if variable not in os.environ:
             raise ValueError(f"environment variable {variable} is not set")

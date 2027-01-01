@@ -56,6 +56,7 @@ Check your setup with `:checkhealth nvimsql`.
   max_rows = 100,
   max_cell_width = 80,
   stop_on_error = true,
+  completion = true,     -- set 'omnifunc' for SQL blocks
   python = nil,          -- path to a Python interpreter
 }
 ```
@@ -70,9 +71,12 @@ Postgres accepts all [libpq connection parameters](https://www.postgresql.org/do
 | `:'<,'>SqlRun` | run the SQL in the given lines |
 | `:SqlCancel` | cancel the current run |
 | `:SqlClear` | remove all result tables |
+| `:SqlRefresh` | reload table and column names for completion |
 | `:SqlInstall` | install or update the Python packages |
 
 Running a block again replaces the tables directly below it, including hand-written ones.
+
+Inside SQL blocks, `<C-x><C-o>` completes tables, views, functions and columns of the block's connection.
 
 ## Examples
 
@@ -110,11 +114,11 @@ COMMIT;
 
 ## Alternatives
 
-nvimsql keeps queries, results and notes in one plain Markdown file. It has no schema browser, completion or editable results.
+nvimsql keeps queries, results and notes in one plain Markdown file. It has no schema browser or editable results, and completes names only, not SQL syntax.
 
 | Plugin | Difference |
 |---|---|
-| [vim-dadbod](https://github.com/tpope/vim-dadbod), [vim-dadbod-ui](https://github.com/kristijanhusak/vim-dadbod-ui) | many databases, database browser, completion; results in a separate window |
+| [vim-dadbod](https://github.com/tpope/vim-dadbod), [vim-dadbod-ui](https://github.com/kristijanhusak/vim-dadbod-ui) | many databases, database browser; results in a separate window |
 | [nvim-dbee](https://github.com/kndndrj/nvim-dbee) | database client with its own UI; paged results in a separate buffer |
 | [dadbod-grip.nvim](https://github.com/joryeugene/dadbod-grip.nvim) | also runs SQL blocks in Markdown files; results in an editable grid |
 | [querybook](https://github.com/jd4n14/querybook) | results below each statement in `.sql` files, as virtual lines that are not part of the file |

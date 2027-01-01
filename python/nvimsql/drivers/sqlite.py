@@ -1,7 +1,17 @@
 import os
+import re
 import sqlite3
 
-from nvimsql.drivers.base import Driver, Result
+from nvimsql.drivers.base import Driver, Result, Schema, Table
+
+_PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+# Keywords that SQLite does not accept as a name without quotes.
+_RESERVED = frozenset(
+    """ADD ALL ALTER AND AS AUTOINCREMENT BETWEEN CASE CHECK COLLATE COMMIT CONSTRAINT CREATE DEFAULT
+    DEFERRABLE DELETE DISTINCT DROP ELSE ESCAPE EXCEPT EXISTS FOREIGN FROM GROUP HAVING IN INDEX INSERT
+    INTERSECT INTO IS ISNULL JOIN LIMIT NOT NOTHING NOTNULL NULL ON OR ORDER PRIMARY REFERENCES RETURNING
+    SELECT SET TABLE THEN TO TRANSACTION UNION UNIQUE UPDATE USING VALUES WHEN WHERE""".split()
+)
 
 
 class SqliteDriver(Driver):
@@ -47,6 +57,34 @@ class SqliteDriver(Driver):
             affected = self._connection.execute("SELECT changes()").fetchone()[0]
         return Result(affected=affected)
 
+    def schema(self) -> Schema:
+        tables = []
+        query = self._connection.execute
+        for _, database, _ in query("PRAGMA database_list").fetchall():
+            names = query(
+                f"SELECT name, type FROM {_quote(database)}.sqlite_master"
+                " WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name"
+            ).fetchall()
+            for name, kind in names:
+                try:
+                    columns = query(
+                        "SELECT name, type FROM pragma_table_xinfo(?, ?) WHERE hidden <> 1", (name, database)
+                    ).fetchall()
+                except sqlite3.Error:  # a view on a table that no longer exists
+                    columns = []
+                tables.append(
+                    Table(
+                        name=name,
+                        word=_word(name),
+                        schema=database,
+                        schema_word=_word(database),
+                        visible=True,
+                        kind=kind,
+                        columns=[{"name": c, "word": _word(c), "type": t.lower()} for c, t in columns],
+                    )
+                )
+        return Schema(tables=tables)
+
     def cancel(self) -> None:
         if self._connection is not None:
             self._connection.interrupt()
@@ -55,3 +93,13 @@ class SqliteDriver(Driver):
         if self._connection is not None:
             self._connection.close()
             self._connection = None
+
+
+def _quote(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def _word(name: str) -> str:
+    if _PLAIN_NAME.fullmatch(name) and name.upper() not in _RESERVED:
+        return name
+    return _quote(name)

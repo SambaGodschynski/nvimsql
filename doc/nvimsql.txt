@@ -8,7 +8,8 @@ CONTENTS                                                    *nvimsql-contents*
     3. Setup ................................ |nvimsql-setup|
     4. Connections .......................... |nvimsql-connections|
     5. Mappings ............................. |nvimsql-mappings|
-    6. Lua API .............................. |nvimsql-api|
+    6. Completion ........................... |nvimsql-completion|
+    7. Lua API .............................. |nvimsql-api|
 
 ==============================================================================
 1. USAGE                                                       *nvimsql-usage*
@@ -40,6 +41,9 @@ Without it, the first configured connection is used.
                                                                    *:SqlClear*
 :SqlClear               Remove the tables directly below all SQL blocks.
 
+                                                                 *:SqlRefresh*
+:SqlRefresh             Reload the names for |nvimsql-completion|.
+
                                                                  *:SqlInstall*
 :SqlInstall             Install or update the Python packages in
                         stdpath("data")/nvimsql/venv.
@@ -57,6 +61,7 @@ Defaults: >lua
       max_rows = 100,
       max_cell_width = 80,
       stop_on_error = true,
+      completion = true,
       python = nil,
     })
 <
@@ -65,6 +70,7 @@ keymaps         Keys for run_all, run_block and run_selection.
 max_rows        Maximum number of rows per table.
 max_cell_width  Longer values are cut off.
 stop_on_error   Stop the run at the first error.
+completion      Set 'omnifunc' for |nvimsql-completion|.
 python          Python interpreter. Default: the one set up by |:SqlInstall|,
                 otherwise python3.
 
@@ -94,7 +100,27 @@ COPY ... FROM STDIN and COPY ... TO STDOUT are not supported.
                                 selections are not supported.
 
 ==============================================================================
-6. LUA API                                                       *nvimsql-api*
+6. COMPLETION                                             *nvimsql-completion*
+
+|i_CTRL-X_CTRL-O| in an SQL block completes the names of tables, views,
+functions and columns of the block's connection:
+
+    FROM |              tables, views and functions
+    orders.|            columns of the table "orders"
+    FROM orders o
+    WHERE o.|           columns of the table behind the alias "o"
+    SELECT |            all names, columns of the tables used in the
+                        statement first
+
+The names are loaded with the first completion and again after CREATE, ALTER,
+DROP and COMMIT. Use |:SqlRefresh| after changes made elsewhere. Temporary
+tables in Postgres and SQLite, in-memory databases, columns of subqueries and
+built-in functions are not offered.
+
+Outside of SQL blocks the previous 'omnifunc' is used.
+
+==============================================================================
+7. LUA API                                                       *nvimsql-api*
 
 require("nvimsql").setup({options})
 require("nvimsql").run()
@@ -103,5 +129,6 @@ require("nvimsql").run_lines({first}, {last})
 require("nvimsql").run_selection()
 require("nvimsql").cancel()
 require("nvimsql").clear()
+require("nvimsql").refresh()
 
  vim:tw=78:ts=8:ft=help:norl:

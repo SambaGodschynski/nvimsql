@@ -17,7 +17,7 @@ Status: version 1 is complete.
 | 6 | Connect through Python modules | Python process with drivers, see sections 3 and 6 |
 | 7 | SQLite and Postgres first, extensible | one module per database with a shared interface |
 
-Not in version 1: plain `.sql` files, autocompletion, schema browser, editable results, export.
+Not in version 1: plain `.sql` files, completion of SQL syntax, schema browser, editable results, export.
 
 ## 2. Usage
 
@@ -135,6 +135,7 @@ lua/nvimsql/config.lua        defaults, validation
 lua/nvimsql/client.lua        process and protocol
 lua/nvimsql/runner.lua        runs a buffer, writes results, notifications
 lua/nvimsql/buffer.lua        extmarks, result tables
+lua/nvimsql/completion.lua    omnifunc for SQL blocks
 lua/nvimsql/health.lua        :checkhealth nvimsql
 lua/nvimsql/install.lua       set up the venv (:SqlInstall)
 build.lua                     calls install.lua, started by lazy.nvim
@@ -195,6 +196,8 @@ doc/nvimsql.txt, README.md
 
 **Concurrent runs.** Only one run per buffer at a time; a second start is rejected with a message.
 
+**Completion.** `omnifunc` offers tables, views, functions and columns inside SQL blocks. Lua finds the block, its connection, and the tables and aliases in the current statement. The names come from the `schema` method of the protocol, which uses a separate short-lived connection, so that it works during a run. They are cached per connection and dropped after `CREATE`, `ALTER`, `DROP` and `COMMIT`.
+
 ## 6. Drivers
 
 ```python
@@ -204,6 +207,7 @@ class Driver(ABC):
 
     def connect(self, options: dict) -> None: ...
     def execute(self, sql: str, max_rows: int) -> Result: ...
+    def schema(self) -> Schema: ...    # names for the completion
     def is_usable(self) -> bool: ...   # False if the connection was lost
     def cancel(self) -> None: ...      # called from another thread
     def close(self) -> None: ...

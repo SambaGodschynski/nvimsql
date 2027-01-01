@@ -23,6 +23,18 @@ vim.api.nvim_create_user_command("SqlInstall", function()
   require("nvimsql.install").run()
 end, { desc = "Set up or update the Python environment of nvimsql" })
 
+vim.api.nvim_create_user_command("SqlRefresh", function()
+  require("nvimsql").refresh()
+end, { desc = "Reload table and column names for completion" })
+
+vim.api.nvim_create_autocmd("InsertEnter", {
+  group = vim.api.nvim_create_augroup("nvimsql_completion", {}),
+  desc = "Set 'omnifunc' for SQL blocks",
+  callback = function(args)
+    require("nvimsql.completion").attach(args.buf)
+  end,
+})
+
 vim.keymap.set("n", "<Plug>(nvimsql-run-all)", function()
   require("nvimsql").run()
 end, { desc = "Run all SQL blocks" })
