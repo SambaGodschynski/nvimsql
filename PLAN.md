@@ -175,7 +175,7 @@ doc/nvimsql.txt, README.md
 - There is a blank line before and after each table; otherwise the text that follows would be read as a table row.
 - In cells, `|`, `\`, `` ` ``, `*` and `<` are escaped, and line breaks become `<br>`. This way, data cannot break the table.
 - `NULL` is shown as `NULL`, binary data as `12 bytes`.
-- If there are more than `max_rows` rows, the last table row is filled with `…` and a message is shown.
+- If there are more than `max_rows` rows, the last table row says `… truncated`, and so does the message.
 - Ideally, a single undo reverts all results of a run. If the user typed in the meantime, it takes several steps.
 
 ## 5. Execution

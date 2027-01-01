@@ -38,6 +38,6 @@ def test_binary_and_long_values():
     assert cell("x" * 10, width=5) == "xxxx…"
 
 
-def test_truncated_result_ends_with_ellipsis():
+def test_truncated_result_ends_with_a_hint():
     result = Result(columns=["a", "b"], rows=[(1, 2)], truncated=True)
-    assert format_result(result, 80)[-1] == "| …   | …   |"
+    assert format_result(result, 80)[-1] == "| … truncated | …   |"

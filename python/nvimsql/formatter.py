@@ -16,7 +16,7 @@ def format_result(result: Result, max_cell_width: int) -> list[str]:
         return format_table(["rows affected"], [(result.affected,)], max_cell_width)
     rows = list(result.rows)
     if result.truncated:
-        rows.append(("…",) * len(result.columns))
+        rows.append(("… truncated",) + ("…",) * (len(result.columns) - 1))
     return format_table(result.columns, rows, max_cell_width)
 
 
