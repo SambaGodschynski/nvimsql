@@ -1,9 +1,8 @@
 local M = {}
 
 local defaults = {
-  python = "python3",
-  default_connection = nil, -- name of an entry in connections
-  connections = {},
+  python = nil, -- default: the venv from :SqlInstall, otherwise python3
+  connections = {}, -- list of { name = ..., driver = ..., ... }, the first one is the default
   keymaps = { run_all = nil, run_selection = nil },
   max_rows = 100,
   max_cell_width = 80,
@@ -11,10 +10,8 @@ local defaults = {
 }
 
 -- Listed separately, because options without a default do not show up above.
-local option_names = vim.list_extend({ "default_connection" }, vim.tbl_keys(defaults))
+local option_names = vim.list_extend({ "python" }, vim.tbl_keys(defaults))
 local keymap_names = { "run_all", "run_selection" }
-
-local CONNECTION_COMMENT_LINES = 5
 
 M.options = vim.deepcopy(defaults)
 
@@ -26,32 +23,36 @@ local function check_names(given, allowed, prefix)
   end
 end
 
+local function check_connections(connections)
+  if not vim.islist(connections) then
+    error("nvimsql: connections must be a list: { { name = ..., driver = ... }, ... }", 0)
+  end
+  local seen = {}
+  for index, connection in ipairs(connections) do
+    local name = connection.name
+    if type(name) ~= "string" or name == "" or name ~= vim.trim(name) then
+      error(("nvimsql: connection %d needs a name"):format(index), 0)
+    elseif seen[name] then
+      error("nvimsql: duplicate connection name: " .. name, 0)
+    end
+    seen[name] = true
+  end
+end
+
 function M.setup(options)
   options = options or {}
   check_names(options, option_names, "")
   check_names(options.keymaps or {}, keymap_names, "keymaps.")
+  check_connections(options.connections or {})
   M.options = vim.tbl_deep_extend("force", defaults, options)
 end
 
---- Find the connection for a buffer.
----@return table? connection, string? error
-function M.connection(bufnr)
-  local name = M.options.default_connection
-  for _, line in ipairs(vim.api.nvim_buf_get_lines(bufnr, 0, CONNECTION_COMMENT_LINES, false)) do
-    local match = line:match("^%s*<!%-%-%s*nvimsql:%s*(.-)%s*%-%->")
-    if match then
-      name = match
-      break
-    end
+function M.python()
+  if M.options.python then
+    return vim.fn.expand(M.options.python)
   end
-  if not name then
-    return nil, "no connection: add <!-- nvimsql: name --> at the top or set default_connection"
-  end
-  local connection = M.options.connections[name]
-  if not connection then
-    return nil, "unknown connection: " .. name
-  end
-  return connection
+  local venv_python = require("nvimsql.install").venv_python()
+  return vim.fn.executable(venv_python) == 1 and venv_python or "python3"
 end
 
 return M

@@ -7,6 +7,9 @@ from dataclasses import dataclass
 _OPEN = re.compile(r"([ \t]*)(`{3,}|~{3,})(.*)")
 
 
+_DATABASE = re.compile(r"[ \t]*--[ \t]*db:[ \t]*(.*?)\s*", re.IGNORECASE)
+
+
 class MarkdownError(Exception):
     pass
 
@@ -46,6 +49,24 @@ def find_blocks(text: str) -> list[Block]:
     if fence and is_sql:
         raise MarkdownError(f"SQL block in line {open_line + 1} has no closing fence")
     return blocks
+
+
+def connection_name(sql: str) -> str | None:
+    """Return the name given by a "-- db: name" comment at the top of a block.
+
+    The comment may follow other comment lines, but not SQL. It is an error
+    there, because the SQL would otherwise run on the wrong database.
+    """
+    name = None
+    in_header = True
+    for line in sql.split("\n"):
+        if match := _DATABASE.fullmatch(line):
+            if not in_header or name is not None:
+                raise MarkdownError(f'"{line.strip()}" must be the first comment of its SQL block')
+            name = match[1]
+        elif line.strip() and not line.lstrip().startswith("--"):
+            in_header = False
+    return name
 
 
 def position_to_offset(text: str, line: int, column: int | None) -> int:

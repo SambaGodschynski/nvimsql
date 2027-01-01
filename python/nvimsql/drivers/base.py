@@ -25,6 +25,10 @@ class Driver(ABC):
     def execute(self, sql: str, max_rows: int) -> Result:
         """Run one statement and return at most max_rows rows."""
 
+    def is_usable(self) -> bool:
+        """False if the connection was lost and has to be opened again."""
+        return True
+
     @abstractmethod
     def cancel(self) -> None:
         """Interrupt the running statement. Called from another thread,

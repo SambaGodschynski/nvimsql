@@ -1,6 +1,6 @@
 import pytest
 
-from nvimsql.markdown import MarkdownError, find_blocks, position_to_offset
+from nvimsql.markdown import MarkdownError, connection_name, find_blocks, position_to_offset
 
 
 def contents(text):
@@ -32,6 +32,20 @@ def test_missing_closing_fence():
     with pytest.raises(MarkdownError, match="line 2"):
         find_blocks("text\n```sql\nSELECT 1;")
     assert find_blocks("```lua\nx()") == []
+
+
+def test_connection_name():
+    assert connection_name("SELECT 1;") is None
+    assert connection_name("-- db: shop\nSELECT 1;") == "shop"
+    assert connection_name("\n  --DB:my shop \r\nSELECT 1;") == "my shop"
+    assert connection_name("-- a note\n-- db: shop\nSELECT 1;") == "shop"
+    assert connection_name("SELECT 1; -- db: shop") is None
+
+
+@pytest.mark.parametrize("sql", ["SELECT 1;\n-- db: shop", "-- db: a\n-- db: b\nSELECT 1;"])
+def test_misplaced_connection_name(sql):
+    with pytest.raises(MarkdownError, match="first comment"):
+        connection_name(sql)
 
 
 def test_position_counts_bytes():

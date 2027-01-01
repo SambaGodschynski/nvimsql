@@ -2,7 +2,7 @@
 
 Neovim plugin that runs SQL from Markdown documents. Statements live in ` ```sql ` blocks, and the result appears as a Markdown table below the block. The document always remains valid Markdown.
 
-Status: steps 1 to 3 are done, step 4 (Postgres and installation) is next.
+Status: steps 1 to 4 are done, step 5 (convenience and docs) is next.
 
 ## 1. Requirements
 
@@ -21,7 +21,6 @@ Not in version 1: plain `.sql` files, autocompletion, schema browser, editable r
 ## 2. Usage
 
 ````markdown
-<!-- nvimsql: dev -->
 # Check users
 
 All existing users:
@@ -44,13 +43,23 @@ UPDATE users SET name = 'Bob' WHERE id = 2;
 | rows affected |
 |---------------|
 | 1             |
+
+Query another database:
+
+```sql
+-- db: shop
+SELECT count(*) AS orders FROM orders;
+```
+
+| orders |
+|--------|
+| 42     |
 ````
 
 | Command | Effect |
 |---|---|
 | `:SqlRun` | run all ` ```sql ` blocks in the buffer |
 | `:'<,'>SqlRun` | run the SQL in the selected lines |
-| `:SqlConnection [name]` | show or choose the connection for the buffer |
 | `:SqlCancel` | cancel the current run |
 | `:SqlInstall` | set up or rebuild the Python environment |
 | `:SqlClear` | remove all tables directly below ` ```sql ` blocks |
@@ -62,10 +71,10 @@ Ex commands only work on whole lines. The visual mapping therefore reads the sel
 ```lua
 require("nvimsql").setup({
   -- python = "/path/to/python", -- optional, see section 7
-  default_connection = "dev",
   connections = {
-    dev  = { driver = "sqlite", path = "~/data/dev.db" },
-    shop = {
+    { name = "dev", driver = "sqlite", path = "~/data/dev.db" },
+    {
+      name = "shop",
       driver = "postgres",
       host = "localhost", port = 5432,
       dbname = "shop", user = "app",
@@ -79,13 +88,15 @@ require("nvimsql").setup({
 })
 ```
 
-The connection is chosen in this order:
+Connections are a list, because Lua does not keep the order of named entries. Each SQL block chooses its connection:
 
-1. `:SqlConnection` for the buffer
-2. a `<!-- nvimsql: <name> -->` comment in the first five lines
-3. `default_connection`
+- `-- db: <name>` as the first comment of the block selects a connection by name. Other comment lines may come before it, but no SQL.
+- Without this comment, the first connection in the config is used.
+- A `-- db:` line further down in the block is an error, because the SQL above it would run on the wrong database.
+- An unknown name is an error, and nothing is run. The same goes for a run in which one of the databases cannot be reached.
+- The comment also applies if only a part of the block without the comment is selected.
 
-Passwords come from an environment variable or from `~/.pgpass`. The comment in the document may only contain the name of a configured connection, never credentials.
+Passwords come from an environment variable or from `~/.pgpass`. The comment only contains the name of a configured connection, never credentials.
 
 ## 3. Architecture
 
@@ -98,13 +109,13 @@ extmarks                       line/stdio  format tables
 
 - **A separate Python process instead of a `pynvim` remote plugin.** This needs neither `:UpdateRemotePlugins` nor `pynvim`, and the Python side can be tested without Neovim.
 - **Asynchronous.** Neovim stays usable during long queries.
-- **The process stays alive**, with a separate connection per buffer. Temporary tables and open transactions survive across runs, and buffers do not affect each other.
+- **The process stays alive**, with separate connections per buffer. Temporary tables and open transactions survive across runs, and buffers do not affect each other.
 - **Reading Markdown, splitting SQL and formatting tables all happen in Python**, which keeps the Lua side small.
 
 ### Protocol
 
 ```json
-{"id": 1, "method": "run", "params": {"session": 3, "connection": {"driver": "sqlite", "path": "..."}, "text": "...", "selection": null}}
+{"id": 1, "method": "run", "params": {"session": 3, "connections": [{"name": "dev", "driver": "sqlite", "path": "..."}], "text": "...", "selection": null}}
 {"id": 1, "event": "plan", "blocks": [{"block": 0, "end_line": 8, "statements": 1}]}
 {"id": 1, "event": "result", "block": 0, "statement": 0, "ok": true, "lines": ["| id | name |", "..."], "rows": 2, "affected": null, "truncated": false, "duration_ms": 3}
 {"id": 1, "event": "done", "failed": false, "cancelled": false}
@@ -191,6 +202,7 @@ class Driver(ABC):
 
     def connect(self, options: dict) -> None: ...
     def execute(self, sql: str, max_rows: int) -> Result: ...
+    def is_usable(self) -> bool: ...   # False if the connection was lost
     def cancel(self) -> None: ...      # called from another thread
     def close(self) -> None: ...
 
@@ -211,10 +223,11 @@ A new database needs a module in `drivers/` and an entry in the registry, plus s
 
 **SQLite file must exist.** A missing file is an error, because SQLite would otherwise silently create an empty database after a typo in the path. `create = true` in the connection allows creating it.
 
-**Postgres with certificates (planned for later).** The driver passes the SSL options from the config to `psycopg` unchanged:
+**Postgres options.** Apart from `name`, `driver` and `password_env`, all connection options go to `psycopg` unchanged. This includes certificates:
 
 ```lua
-shop = {
+{
+  name = "shop",
   driver = "postgres",
   -- host, dbname, user ...
   sslmode = "verify-full",
@@ -224,7 +237,9 @@ shop = {
 }
 ```
 
-The only exception is `~` in paths, which the plugin expands itself. The private key must be readable only by its owner (`chmod 600`), otherwise the Postgres client library rejects it. Certificates are never stored in the document.
+The plugin only expands `~` in the certificate paths. The private key must be readable only by its owner (`chmod 600`), otherwise the Postgres client library rejects it. Certificates are never stored in the document.
+
+Values are shown the way the server prints them. `COPY ... FROM STDIN` and `COPY ... TO STDOUT` are not supported and close the connection; the next run opens a new one.
 
 `max_rows` limits the output, not the query. By default, `psycopg` loads the full result into memory; for large tables, use `LIMIT` for now.
 
@@ -236,8 +251,9 @@ The only exception is `~` in paths, which the plugin expands itself. The private
 {
   "<github-name>/nvimsql",
   opts = {
-    default_connection = "dev",
-    connections = { dev = { driver = "sqlite", path = "~/data/dev.db" } },
+    connections = {
+      { name = "dev", driver = "sqlite", path = "~/data/dev.db" },
+    },
   },
 }
 ```
@@ -251,14 +267,14 @@ The only exception is `~` in paths, which the plugin expands itself. The private
 - Prerequisites: `git`, `python3` and the venv module (the `python3-venv` package on Debian/Ubuntu).
 - After a system Python update, the venv may stop working. `:checkhealth` detects this, and `:SqlInstall` rebuilds it.
 
-During development, `dir = "~/workspace/nvimsql"` can be used instead of the repo name.
+During development, `dir = "~/workspace/nvimsql"` can be used instead of the repo name. lazy.nvim does not run `build.lua` for local folders, so `:SqlInstall` has to be run once by hand.
 
 ### Environment
 
 Checked on this machine: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` is missing from the system Python.
 
 - Minimum versions (proposed): Neovim 0.10, Python 3.10
-- In a test, `psycopg[binary]` 3.3.11 could be installed and imported in a venv under Python 3.14 without a compiler. It has not yet been tested against a real database.
+- In a test, `psycopg[binary]` 3.3.11 could be installed and imported in a venv under Python 3.14 without a compiler. The driver has been tested against Postgres 13, including login with a client certificate.
 - SQL highlighting in the blocks: through Treesitter (`markdown` and `sql` parsers) or `vim.g.markdown_fenced_languages = { "sql" }`. The plugin does not provide highlighting itself.
 - `:checkhealth nvimsql` checks Python, modules and configuration.
 
@@ -270,18 +286,17 @@ Checked on this machine: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` 
    Done when running a document twice does not produce duplicate results.
 3. **Visual selection and mappings (done):** characterwise and linewise selection, `keymaps`.
    Done when only the selected statements are run.
-4. **Postgres and installation:** driver, passwords, dialect rules, `build.lua`, `:SqlInstall`.
+4. **Postgres and installation (done):** driver, passwords, dialect rules, `build.lua`, `:SqlInstall`.
    Done when lazy.nvim sets up the plugin including the venv, and tests pass against a local Postgres instance.
-5. **Convenience and docs:** `:SqlCancel`, `:SqlConnection`, `:SqlClear`, `:checkhealth`, help, README.
+5. **Convenience and docs:** `:SqlCancel`, `:SqlClear`, `:checkhealth`, help, README.
 
-Tests: `python3 -m pytest` for Python, `nvim --clean --headless -l tests/lua/run.lua` for Lua. The Postgres tests are skipped if no test database is configured.
+Tests: `python3 -m pytest` for Python, `nvim --clean --headless -l tests/lua/run.lua` for Lua. The Postgres tests are skipped unless `NVIMSQL_TEST_POSTGRES` contains a connection string such as `host=localhost user=postgres password=test`.
 
 ## 9. Decisions
 
-**Decided:** The document is Markdown, SQL lives in ` ```sql ` blocks, and results are real Markdown tables. The table below a block belongs to that block, without markers.
+**Decided:** The document is Markdown, SQL lives in ` ```sql ` blocks, and results are real Markdown tables. The table below a block belongs to that block, without markers. Connections are a named list, and each block chooses one with `-- db: name`.
 
 **Ideas for after version 1:**
 
-- Connection per block, e.g. ` ```sql shop `
 - Mapping for the block under the cursor
 - Confirmation for `DELETE` / `UPDATE` without `WHERE`, `DROP`, `TRUNCATE`, can be enabled per connection (`confirm = true`)

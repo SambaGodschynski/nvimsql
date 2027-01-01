@@ -45,10 +45,10 @@ end
 
 local function setup(options)
   nvimsql.setup(vim.tbl_extend("force", {
-    default_connection = "memory",
     connections = {
-      memory = { driver = "sqlite", path = ":memory:" },
-      missing = { driver = "sqlite", path = "/missing.db" },
+      { name = "memory", driver = "sqlite", path = ":memory:" },
+      { name = "other", driver = "sqlite", path = ":memory:" },
+      { name = "missing", driver = "sqlite", path = "/missing.db" },
     },
   }, options or {}))
 end
@@ -145,14 +145,14 @@ function tests.errors()
   equal({ "nvimsql: no such table: nope" }, messages)
   equal("| no such table: nope |", lines()[#lines()])
 
-  document("<!-- nvimsql: missing -->\n```sql\nSELECT 1;\n```")
+  document("```sql\n-- db: missing\nSELECT 1;\n```")
   run()
-  assert(messages[1]:find("database not found"), messages[1])
+  assert(messages[1]:find("missing: database not found"), messages[1])
   equal(4, #lines())
 
-  document("<!-- nvimsql: nope -->\n```sql\nSELECT 1;\n```")
+  document("```sql\n-- db: nope\nSELECT 1;\n```")
   run()
-  equal({ "nvimsql: unknown connection: nope" }, messages)
+  equal({ "nvimsql: unknown connection: nope (available: memory, other, missing)" }, messages)
 
   document("```sql\nSELECT 1;")
   run()
@@ -241,6 +241,49 @@ function tests.range_command()
   vim.cmd("6SqlRun")
   wait()
   equal({ "| c   |", "| 3   |" }, results())
+end
+
+function tests.python_interpreter()
+  local config = require("nvimsql.config")
+  local data_home = vim.env.XDG_DATA_HOME
+  vim.env.XDG_DATA_HOME = vim.fn.tempname()
+  equal("python3", config.python())
+  local venv_python = require("nvimsql.install").venv_python()
+  vim.fn.mkdir(vim.fs.dirname(venv_python), "p")
+  vim.uv.fs_symlink(vim.fn.exepath("python3"), venv_python)
+  equal(venv_python, config.python())
+  setup({ python = "~/py" })
+  equal(vim.fn.expand("~/py"), config.python())
+  setup()
+  vim.env.XDG_DATA_HOME = data_home
+end
+
+function tests.restarts_after_stop()
+  document("```sql\nSELECT 1 AS a;\n```")
+  require("nvimsql.client").stop()
+  run()
+  assert(messages[1]:find("1 statement"), messages[1])
+end
+
+function tests.connection_per_block()
+  document("```sql\nCREATE TABLE t (x);\n```\n```sql\n-- db: other\nSELECT * FROM t;\n```")
+  run()
+  equal({ "nvimsql: no such table: t" }, messages)
+  equal({ "| status |", "| OK     |", "| error            |", "| no such table: t |" }, results())
+end
+
+function tests.invalid_connections_are_rejected()
+  local function message(connections)
+    return select(2, pcall(nvimsql.setup, { connections = connections }))
+  end
+  assert(message({ dev = { driver = "sqlite" } }):find("must be a list"))
+  equal("nvimsql: connection 1 needs a name", message({ { driver = "sqlite" } }))
+  equal("nvimsql: duplicate connection name: a", message({ { name = "a" }, { name = "a" } }))
+  nvimsql.setup()
+  document("```sql\nSELECT 1;\n```")
+  run()
+  equal({ "nvimsql: no connections configured" }, messages)
+  setup()
 end
 
 function tests.unknown_options_are_rejected()

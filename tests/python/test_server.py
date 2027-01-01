@@ -17,7 +17,10 @@ ENDLESS = "WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELEC
 
 class Client:
     def __init__(self, database):
-        self.connection = {"driver": "sqlite", "path": str(database), "create": True}
+        self.connections = [
+            {"name": "main", "driver": "sqlite", "path": str(database), "create": True},
+            {"name": "shop", "driver": "sqlite", "path": ":memory:"},
+        ]
         self.process = subprocess.Popen(
             [sys.executable, "-m", "nvimsql"],
             stdin=subprocess.PIPE,
@@ -46,7 +49,7 @@ class Client:
         return self.messages.get(timeout=10)
 
     def start(self, text, **params):
-        return self.send("run", **{"connection": self.connection, "text": text, **params})
+        return self.send("run", **{"connections": self.connections, "text": text, **params})
 
     def run(self, text, **params):
         self.start(text, **params)
@@ -118,6 +121,25 @@ def test_connection_stays_open_between_runs(client):
     assert not client.run(block("SELECT * FROM t;", "ROLLBACK;"))[-1]["failed"]
 
 
+def test_connection_per_block(client):
+    text = block("CREATE TABLE a (x);") + block("-- db: shop", "CREATE TABLE b (x);")
+    assert not client.run(text)[-1]["failed"]
+    tables = "SELECT group_concat(name) FROM sqlite_master;"
+    text = block(tables) + block("-- db: shop", tables) + block("-- db: main", tables)
+    assert [r["lines"][2].strip("| ") for r in results(client.run(text))] == ["a", "b", "a"]
+    # The comment also counts if it is not part of the selection.
+    events = client.run(text, selection={"start": [5, 0], "end": [5, None]})
+    assert [r["lines"][2].strip("| ") for r in results(events)] == ["b"]
+
+
+def test_nothing_runs_if_a_connection_fails(client):
+    client.connections.append({"name": "gone", "driver": "sqlite", "path": "/missing.db"})
+    events = client.run(block("CREATE TABLE a (x);") + block("-- db: gone", "SELECT 1;"))
+    assert events[-1]["message"].startswith("gone: database not found")
+    assert not client.run(block("CREATE TABLE a (x);"))[-1]["failed"]
+    assert "available: main, shop, gone" in client.run(block("-- db: x", "SELECT 1;"))[-1]["message"]
+
+
 def test_cancel(client):
     client.start(block(ENDLESS, "SELECT 1;"))
     assert client.receive()["event"] == "plan"
@@ -139,9 +161,8 @@ def test_sessions_are_independent(client):
 
 def test_request_errors(client):
     assert "closing fence" in client.run("```sql\nSELECT 1;")[-1]["message"]
-    assert "unknown driver" in client.run(block("SELECT 1;"), connection={"driver": "x"})[-1]["message"]
-    bad_path = {"driver": "sqlite", "path": "/missing/dir/x.db"}
-    assert "database not found" in client.run(block("SELECT 1;"), connection=bad_path)[-1]["message"]
+    unknown = [{"name": "a", "driver": "x"}]
+    assert "unknown driver" in client.run(block("SELECT 1;"), connections=unknown)[-1]["message"]
     client.write("not json")
     assert client.receive()["id"] is None
     client.send("nope")

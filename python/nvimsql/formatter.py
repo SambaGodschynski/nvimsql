@@ -39,6 +39,8 @@ def format_table(columns, rows, max_cell_width: int | None) -> list[str]:
 def _cell(value, max_width: int | None) -> str:
     if value is None:
         return "NULL"
+    if isinstance(value, bool):
+        return str(value).lower()
     if isinstance(value, (bytes, bytearray, memoryview)):
         size = len(bytes(value))
         return f"{size} byte" + ("" if size == 1 else "s")

@@ -11,6 +11,10 @@ vim.api.nvim_create_user_command("SqlRun", function(args)
   end
 end, { range = true, desc = "Run the SQL blocks in the buffer or in the given lines" })
 
+vim.api.nvim_create_user_command("SqlInstall", function()
+  require("nvimsql.install").run()
+end, { desc = "Set up or update the Python environment of nvimsql" })
+
 vim.keymap.set("n", "<Plug>(nvimsql-run-all)", function()
   require("nvimsql").run()
 end, { desc = "Run all SQL blocks" })

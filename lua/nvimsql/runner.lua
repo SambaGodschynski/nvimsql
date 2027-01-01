@@ -32,9 +32,8 @@ function M.run(bufnr, selection)
   if not vim.bo[bufnr].modifiable then
     return notify("buffer is not modifiable", vim.log.levels.ERROR)
   end
-  local connection, connection_error = config.connection(bufnr)
-  if not connection then
-    return notify(connection_error, vim.log.levels.ERROR)
+  if #config.options.connections == 0 then
+    return notify("no connections configured", vim.log.levels.ERROR)
   end
 
   local marks = buffer.mark_fences(bufnr)
@@ -115,7 +114,7 @@ function M.run(bufnr, selection)
   running[bufnr] = true
   client.request("run", {
     session = bufnr,
-    connection = connection,
+    connections = config.options.connections,
     text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n"),
     selection = selection,
     max_rows = config.options.max_rows,

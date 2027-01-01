@@ -6,6 +6,9 @@ Every request ends with exactly one "done" or "error" event. A run sends one
 "plan" event first and one "result" event per executed statement. Lines and
 columns are 0-based. Columns count bytes, and the end of a selection is
 exclusive; a column of null means the end of the line.
+
+A run gets the list of all configured connections. Each SQL block chooses one
+by name with a "-- db: name" comment; without it, the first one is used.
 """
 
 import json
@@ -16,7 +19,7 @@ import time
 
 from nvimsql.drivers import create_driver
 from nvimsql.formatter import format_error, format_result
-from nvimsql.markdown import find_blocks, position_to_offset
+from nvimsql.markdown import connection_name, find_blocks, position_to_offset
 from nvimsql.splitter import split
 
 EXIT_GRACE_SECONDS = 1
@@ -31,15 +34,15 @@ class Run:
 
 
 class Session:
-    """One database connection with its own worker thread."""
+    """The database connections of one buffer, with a worker thread."""
 
     def __init__(self, send):
         self._send = send
         self._queue = queue.Queue()
         self._lock = threading.Lock()
         self._run = None
-        self._driver = None
-        self._options = None
+        self._active = None  # driver of the current block
+        self._open = {}  # (driver, options) by connection name
         self._thread = threading.Thread(target=self._work, daemon=True)
         self._thread.start()
 
@@ -58,7 +61,7 @@ class Session:
             threading.Thread(target=self._interrupt, args=(run,), daemon=True).start()
 
     def close(self) -> None:
-        """Close the connection once the current run is over."""
+        """Close the connections once the current run is over."""
         self._queue.put(None)
 
     def join(self, timeout: float) -> None:
@@ -67,16 +70,18 @@ class Session:
     def _interrupt(self, run: Run) -> None:
         # Repeated, because an interrupt just before a statement starts is lost.
         # The lock makes sure that it never hits the next run.
+        pause = 0.05
         while True:
             with self._lock:
                 if run.finished.is_set():
                     return
-                if self._driver is not None:
+                if self._active is not None:
                     try:
-                        self._driver.cancel()
+                        self._active.cancel()
                     except Exception as error:
                         print(f"cancel failed: {error}", file=sys.stderr)
-            run.finished.wait(0.05)
+            run.finished.wait(pause)
+            pause = min(pause * 2, 2)
 
     def _work(self) -> None:
         while (run := self._queue.get()) is not None:
@@ -86,15 +91,16 @@ class Session:
                 final = {"event": "error", "message": _message(error)}
             with self._lock:
                 run.finished.set()
-                self._run = None
+                self._run = self._active = None
             self._send({"id": run.id, **final})
-        self._disconnect()
+        for name in list(self._open):
+            self._disconnect(name)
 
     def _execute(self, run: Run) -> dict:
         params = run.params
-        options = params["connection"]
-        driver = create_driver(options.get("driver"))
-        plan = _plan(params["text"], params.get("selection"), driver.dialect)
+        connections = {options["name"]: options for options in params["connections"]}
+        drivers = {}  # new driver objects by connection name, not yet connected
+        plan = _plan(params["text"], params.get("selection"), connections, drivers)
         # Sent before connecting, so that positions are marked without delay.
         self._send(
             {
@@ -102,14 +108,17 @@ class Session:
                 "event": "plan",
                 "blocks": [
                     {"block": number, "end_line": block.end_line, "statements": len(statements)}
-                    for number, (block, statements) in enumerate(plan)
+                    for number, (block, _, statements) in enumerate(plan)
                 ],
             }
         )
         failed = False
-        if plan:
-            self._connect(driver, options)
-        for number, (block, statements) in enumerate(plan):
+        # Connect to all databases first. If one fails, nothing has been run yet.
+        for name, driver in drivers.items():
+            self._connect(name, driver, connections[name])
+        for number, (block, name, statements) in enumerate(plan):
+            with self._lock:
+                self._active = self._open[name][0]
             for index, sql in enumerate(statements):
                 if run.cancelled.is_set() or (failed and params.get("stop_on_error", True)):
                     break
@@ -130,7 +139,7 @@ class Session:
     def _run_statement(self, run: Run, sql: str) -> dict:
         start = time.monotonic()
         try:
-            result = self._driver.execute(sql, run.params.get("max_rows", 100))
+            result = self._active.execute(sql, run.params.get("max_rows", 100))
             lines = format_result(result, run.params.get("max_cell_width", 80))
             outcome = {
                 "ok": True,
@@ -145,20 +154,25 @@ class Session:
         outcome["duration_ms"] = round((time.monotonic() - start) * 1000)
         return outcome
 
-    def _connect(self, driver, options: dict) -> None:
-        """Connect with the new driver, unless the options are unchanged."""
-        if self._driver is not None and self._options == options:
-            return
-        self._disconnect()
-        driver.connect(options)
-        with self._lock:
-            self._driver, self._options = driver, options
+    def _connect(self, name: str, driver, options: dict) -> None:
+        """Connect with the new driver, unless the current connection still fits."""
+        if name in self._open:
+            current, current_options = self._open[name]
+            if current_options == options and current.is_usable():
+                return
+            self._disconnect(name)
+        try:
+            driver.connect({key: value for key, value in options.items() if key != "name"})
+        except Exception as error:
+            raise RuntimeError(f"{name}: {_message(error)}") from error
+        self._open[name] = driver, options
 
-    def _disconnect(self) -> None:
-        with self._lock:
-            driver, self._driver = self._driver, None
-        if driver is not None:
+    def _disconnect(self, name: str) -> None:
+        driver, _ = self._open.pop(name)
+        try:
             driver.close()
+        except Exception as error:
+            print(f"closing {name} failed: {error}", file=sys.stderr)
 
 
 class Server:
@@ -213,8 +227,9 @@ class Server:
             self._output.flush()
 
 
-def _plan(text: str, selection: dict | None, dialect: str) -> list:
-    """Return (block, statements) for all blocks that have something to run."""
+def _plan(text: str, selection: dict | None, connections: dict, drivers: dict) -> list:
+    """Return (block, connection name, statements) for all blocks with something
+    to run. Adds a driver to drivers for every connection that is used."""
     start, end = 0, len(text)
     if selection is not None:
         start = position_to_offset(text, *selection["start"])
@@ -222,8 +237,18 @@ def _plan(text: str, selection: dict | None, dialect: str) -> list:
     plan = []
     for block in find_blocks(text):
         sql = text[max(start, block.start) : max(0, min(end, block.end))]
-        if statements := split(sql, dialect):
-            plan.append((block, statements))
+        if not sql.strip():
+            continue
+        # From the whole block, as the comment may not be part of the selection.
+        name = connection_name(text[block.start : block.end])
+        if name is None:
+            name = next(iter(connections))
+        elif name not in connections:
+            raise ValueError(f"unknown connection: {name} (available: {', '.join(connections)})")
+        if name not in drivers:
+            drivers[name] = create_driver(connections[name].get("driver"))
+        if statements := split(sql, drivers[name].dialect):
+            plan.append((block, name, statements))
     return plan
 
 

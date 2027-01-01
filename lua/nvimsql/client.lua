@@ -35,7 +35,6 @@ local function dispatch(line)
 end
 
 local function start()
-  local python = vim.fn.expand(config.options.python)
   local python_path = PYTHON_DIR
   if vim.env.PYTHONPATH and vim.env.PYTHONPATH ~= "" then
     python_path = python_path .. ":" .. vim.env.PYTHONPATH
@@ -43,7 +42,7 @@ local function start()
 
   local this ---@type vim.SystemObj
   local stdout, stderr = "", ""
-  this = vim.system({ python, "-m", "nvimsql" }, {
+  this = vim.system({ config.python(), "-m", "nvimsql" }, {
     stdin = true,
     env = { PYTHONPATH = python_path },
     stdout = function(_, data)
@@ -86,6 +85,16 @@ function M.request(method, params, handler)
   next_id = next_id + 1
   handlers[next_id] = handler
   process:write(vim.json.encode({ id = next_id, method = method, params = params }) .. "\n")
+end
+
+--- Stop the process. It is started again with the next request.
+function M.stop()
+  local old = process
+  if old then
+    process = nil
+    fail_all("Python was restarted")
+    old:write(nil) -- end of input, the process closes its connections and exits
+  end
 end
 
 function M.is_running()
