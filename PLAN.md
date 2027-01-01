@@ -2,7 +2,7 @@
 
 Neovim plugin that runs SQL from Markdown documents. Statements live in ` ```sql ` blocks, and the result appears as a Markdown table below the block. The document always remains valid Markdown.
 
-Status: step 1 (Python core with SQLite) is done, step 2 is next.
+Status: steps 1 (Python core with SQLite) and 2 (Neovim integration) are done, step 3 is next.
 
 ## 1. Requirements
 
@@ -110,7 +110,7 @@ extmarks                       line/stdio  format tables
 {"id": 1, "event": "done", "failed": false, "cancelled": false}
 ```
 
-Other methods: `cancel`, `close_session`. Every request ends with exactly one `done` or `error` event; `error` means the request itself failed, e.g. no connection. Lines and columns are 0-based, and columns count bytes. A selection is `{"start": [line, column], "end": [line, column]}` with an exclusive end. `end_line` is the line with the closing fence. After `plan`, Lua sets an extmark there for each block, so results land in the right place even if the user keeps typing.
+Other methods: `cancel`, `close_session`. Every request ends with exactly one `done` or `error` event; `error` means the request itself failed, e.g. no connection. Lines and columns are 0-based, and columns count bytes. A selection is `{"start": [line, column], "end": [line, column]}` with an exclusive end. `end_line` is the line with the closing fence. Lua marks all fence lines with extmarks before sending the text and uses `end_line` to pick the right one, so results land in the right place even if the user keeps typing.
 
 Queries run in one worker thread per session so that the main thread can receive `cancel`. Only the protocol writes to stdout; logs go to stderr.
 
@@ -121,7 +121,8 @@ plugin/nvimsql.lua            commands and <Plug> mappings
 lua/nvimsql/init.lua          setup() and public API
 lua/nvimsql/config.lua        defaults, validation
 lua/nvimsql/client.lua        process and protocol
-lua/nvimsql/buffer.lua        selection, extmarks, result tables
+lua/nvimsql/runner.lua        runs a buffer, writes results, notifications
+lua/nvimsql/buffer.lua        extmarks, result tables
 lua/nvimsql/health.lua        :checkhealth nvimsql
 lua/nvimsql/install.lua       set up the venv (:SqlInstall)
 build.lua                     calls install.lua, started by lazy.nvim
@@ -265,7 +266,7 @@ Checked on this machine: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` 
 
 1. **Python core with SQLite (done):** Markdown reader, splitter, formatter, driver, protocol.
    Done when the process can be driven with JSON on stdin and the tests pass.
-2. **Neovim integration:** `setup()`, `:SqlRun`, inserting and replacing result tables.
+2. **Neovim integration (done):** `setup()`, `:SqlRun`, inserting and replacing result tables.
    Done when running a document twice does not produce duplicate results.
 3. **Visual selection and mappings:** characterwise and linewise selection, `keymaps`.
    Done when only the selected statements are run.
@@ -273,7 +274,7 @@ Checked on this machine: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` 
    Done when lazy.nvim sets up the plugin including the venv, and tests pass against a local Postgres instance.
 5. **Convenience and docs:** `:SqlCancel`, `:SqlConnection`, `:SqlClear`, `:checkhealth`, help, README.
 
-Tests: `pytest` for Python, headless Neovim for Lua. The Postgres tests are skipped if no test database is configured.
+Tests: `python3 -m pytest` for Python, `nvim --clean --headless -l tests/lua/run.lua` for Lua. The Postgres tests are skipped if no test database is configured.
 
 ## 9. Decisions
 
