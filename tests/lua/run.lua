@@ -174,6 +174,80 @@ function tests.connection_state_is_kept_per_buffer()
   equal({ "nvimsql: no such table: t" }, messages)
 end
 
+local function keys(text)
+  messages = {}
+  vim.api.nvim_feedkeys(vim.keycode(text), "xt", false)
+  wait()
+end
+
+local function results()
+  return vim.tbl_filter(function(line)
+    return line:match("^%s*| %S") ~= nil
+  end, lines())
+end
+
+local TWO_BLOCKS = "```sql\nSELECT 1 AS a; SELECT 'ä' AS b;\n```\ntext\n```sql\nSELECT 3 AS c;\nSELECT 4 AS d;\n```"
+
+function tests.characterwise_selection()
+  setup({ keymaps = { run_all = "<Space>a", run_selection = "<Space>s" } })
+  document(TWO_BLOCKS)
+  keys("2G0vt;<Space>s")
+  equal({ "| a   |", "| 1   |" }, results())
+  equal("n", vim.fn.mode())
+
+  -- Backwards, ending on a character with two bytes.
+  document(TWO_BLOCKS)
+  keys("2G0fävF;l<Space>s")
+  assert(messages[1]:find("unrecognized token"), messages[1]) -- SELECT 'ä without the quote
+
+  document(TWO_BLOCKS)
+  keys("2G0f;lv6G$<Space>s")
+  equal({ "| b   |", "| ä   |", "| c   |", "| 3   |" }, results())
+
+  keys("<Space>a")
+  equal(8, #results())
+  setup()
+end
+
+function tests.exclusive_selection()
+  setup({ keymaps = { run_selection = "<Space>s" } })
+  vim.o.selection = "exclusive"
+  document(TWO_BLOCKS)
+  keys("2G0vf;<Space>s")
+  vim.o.selection = "inclusive"
+  equal({ "| a   |", "| 1   |" }, results())
+  setup()
+end
+
+function tests.linewise_and_blockwise_selection()
+  setup({ keymaps = { run_selection = "<Space>s" } })
+  document(TWO_BLOCKS)
+  keys("7GV<Space>s")
+  equal({ "| d   |", "| 4   |" }, results())
+  document(TWO_BLOCKS)
+  keys("2G<C-v>l<Space>s<Esc>")
+  equal({ "nvimsql: select text with v or V" }, messages)
+  equal({}, results())
+  setup()
+end
+
+function tests.range_command()
+  document(TWO_BLOCKS)
+  messages = {}
+  vim.cmd("6,7SqlRun")
+  wait()
+  equal({ "| c   |", "| 3   |", "| d   |", "| 4   |" }, results())
+  -- A partial run replaces all tables of the block.
+  vim.cmd("6SqlRun")
+  wait()
+  equal({ "| c   |", "| 3   |" }, results())
+end
+
+function tests.unknown_options_are_rejected()
+  equal({ false, "nvimsql: unknown option: max_row" }, { pcall(nvimsql.setup, { max_row = 1 }) })
+  equal({ false, "nvimsql: unknown option: keymaps.run" }, { pcall(nvimsql.setup, { keymaps = { run = "x" } }) })
+end
+
 -- Runs first, while no Python process exists yet.
 local function python_problems()
   document("```sql\nSELECT 1;\n```")

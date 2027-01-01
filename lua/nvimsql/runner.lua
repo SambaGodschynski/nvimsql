@@ -24,7 +24,8 @@ local function summary(stats)
   return table.concat(parts, ", ")
 end
 
-function M.run(bufnr)
+---@param selection table? part of the text to run, see python/nvimsql/server.py
+function M.run(bufnr, selection)
   if running[bufnr] then
     return notify("a run is already in progress", vim.log.levels.WARN)
   end
@@ -116,6 +117,7 @@ function M.run(bufnr)
     session = bufnr,
     connection = connection,
     text = table.concat(vim.api.nvim_buf_get_lines(bufnr, 0, -1, false), "\n"),
+    selection = selection,
     max_rows = config.options.max_rows,
     max_cell_width = config.options.max_cell_width,
     stop_on_error = config.options.stop_on_error,

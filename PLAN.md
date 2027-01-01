@@ -2,7 +2,7 @@
 
 Neovim plugin that runs SQL from Markdown documents. Statements live in ` ```sql ` blocks, and the result appears as a Markdown table below the block. The document always remains valid Markdown.
 
-Status: steps 1 (Python core with SQLite) and 2 (Neovim integration) are done, step 3 is next.
+Status: steps 1 to 3 are done, step 4 (Postgres and installation) is next.
 
 ## 1. Requirements
 
@@ -55,7 +55,7 @@ UPDATE users SET name = 'Bob' WHERE id = 2;
 | `:SqlInstall` | set up or rebuild the Python environment |
 | `:SqlClear` | remove all tables directly below ` ```sql ` blocks |
 
-Ex commands only work on whole lines. The visual mapping therefore reads the selection directly and also works characterwise.
+Ex commands only work on whole lines. The visual mapping therefore reads the selection directly and also works characterwise. Blockwise selections are not supported.
 
 ### Configuration
 
@@ -235,7 +235,6 @@ The only exception is `~` in paths, which the plugin expands itself. The private
 ```lua
 {
   "<github-name>/nvimsql",
-  ft = "markdown",
   opts = {
     default_connection = "dev",
     connections = { dev = { driver = "sqlite", path = "~/data/dev.db" } },
@@ -243,6 +242,7 @@ The only exception is `~` in paths, which the plugin expands itself. The private
 }
 ```
 
+- The plugin works in any buffer, regardless of filetype. Loading it at startup is cheap, because Python only starts with the first run.
 - lazy.nvim clones the repo and runs `build.lua` automatically after installs and updates. With other plugin managers, `:SqlInstall` does this.
 - `build.lua` creates a venv in `stdpath("data")/nvimsql/venv` and installs `requirements.txt` (`psycopg[binary]`) there. The system Python is not changed.
 - The plugin's Python code is not installed but started directly from the plugin folder, so it always matches the Lua version.
@@ -268,7 +268,7 @@ Checked on this machine: Neovim 0.11.6, Python 3.14.4, SQLite 3.46.1. `psycopg` 
    Done when the process can be driven with JSON on stdin and the tests pass.
 2. **Neovim integration (done):** `setup()`, `:SqlRun`, inserting and replacing result tables.
    Done when running a document twice does not produce duplicate results.
-3. **Visual selection and mappings:** characterwise and linewise selection, `keymaps`.
+3. **Visual selection and mappings (done):** characterwise and linewise selection, `keymaps`.
    Done when only the selected statements are run.
 4. **Postgres and installation:** driver, passwords, dialect rules, `build.lua`, `:SqlInstall`.
    Done when lazy.nvim sets up the plugin including the venv, and tests pass against a local Postgres instance.

@@ -35,6 +35,29 @@ function M.mark_line(bufnr, mark)
   end
 end
 
+--- The visual selection in the form the Python side expects, or nil if the
+--- selection is blockwise. Only works in visual mode.
+function M.visual_selection()
+  local mode = vim.fn.mode()
+  local first, last = vim.fn.getpos("v"), vim.fn.getpos(".")
+  if first[2] > last[2] or (first[2] == last[2] and first[3] > last[3]) then
+    first, last = last, first
+  end
+  if mode == "V" then
+    return { start = { first[2] - 1, 0 }, ["end"] = { last[2] - 1, vim.NIL } }
+  elseif mode ~= "v" then
+    return nil
+  end
+  local end_column = last[3] - 1
+  if vim.o.selection ~= "exclusive" then
+    local line = vim.fn.getline(last[2])
+    if last[3] <= #line then -- include all bytes of the last character
+      end_column = last[3] + vim.str_utf_end(line, last[3])
+    end
+  end
+  return { start = { first[2] - 1, first[3] - 1 }, ["end"] = { last[2] - 1, end_column } }
+end
+
 local function is_row(line)
   return line ~= nil and line:match("^%s*|") ~= nil
 end
